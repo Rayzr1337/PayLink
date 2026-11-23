@@ -1,0 +1,1 @@
+PayLink is a backend for paying utility bills (electricity, water, mobile, internet) from a digital wallet. Balances are computed from an insert-only ledger, payments follow a strict state machine, duplicate requests are idempotent, and each biller is integrated through its own adapter so new billers can be added without touching the rest of the system.
