@@ -1,0 +1,76 @@
+sequenceDiagram
+    autonumber
+    actor Customer
+    participant API as PaymentController
+    participant PaySvc as PaymentService
+    participant Fraud as FraudCheckChain
+    participant FeeSvc as FeeService
+    participant WalletSvc as WalletService
+    participant Adapter as BillerAdapter
+    participant Biller as ExternalBiller
+    participant NotifSvc as NotificationService
+
+    Customer->>API: POST /payments (billerId, serviceId, amount, idempotencyKey)
+    API->>PaySvc: pay(userId, request)
+    PaySvc->>PaySvc: findByIdempotencyKey(userId, idempotencyKey)
+
+    alt Duplicate idempotencyKey
+        PaySvc-->>API: existing Payment
+        API-->>Customer: 200 OK
+    else New payment
+        PaySvc->>PaySvc: create Payment (Initiated) + PaymentStatusHistory
+        PaySvc->>FeeSvc: calcFee(billerService, amount)
+        FeeSvc-->>PaySvc: serviceFee
+        PaySvc->>Fraud: runChecks(user, wallet, total)
+
+        alt Fraud check fails
+            Fraud-->>PaySvc: failed
+            PaySvc->>PaySvc: setStatus(Rejected) + PaymentStatusHistory
+            PaySvc-->>API: rejected
+            API-->>Customer: 422 Unprocessable Entity
+        else Fraud check passes
+            Fraud-->>PaySvc: passed
+            PaySvc->>WalletSvc: holdFunds(walletId, total, reference)
+
+            alt Not enough available balance
+                WalletSvc-->>PaySvc: insufficient available balance
+                PaySvc->>PaySvc: setStatus(Rejected) + PaymentStatusHistory
+                PaySvc-->>API: rejected
+                API-->>Customer: 422 Unprocessable Entity
+            else Enough available balance
+                WalletSvc->>WalletSvc: add LedgerEntry(HOLD) + AuditLog
+                WalletSvc-->>PaySvc: hold ok
+                PaySvc->>PaySvc: setStatus(FundsHeld) + PaymentStatusHistory
+                PaySvc->>PaySvc: setStatus(SentToBiller) + PaymentStatusHistory
+                PaySvc->>Adapter: sendPayment(reference, payload)
+                Adapter->>Biller: send request
+
+                alt Biller confirms
+                    Biller-->>Adapter: confirmed
+                    Adapter-->>PaySvc: confirmed
+                    PaySvc->>WalletSvc: chargeHeld(walletId, total, fee, reference)
+                    WalletSvc->>WalletSvc: add LedgerEntry(CHARGE) and LedgerEntry(FEE_INCOME)
+                    PaySvc->>PaySvc: setStatus(Completed) + PaymentStatusHistory
+                    PaySvc->>NotifSvc: notifyCompleted(userId, reference)
+                    PaySvc-->>API: completed
+                    API-->>Customer: 200 OK
+                else Biller refuses
+                    Biller-->>Adapter: refused
+                    Adapter-->>PaySvc: refused
+                    PaySvc->>PaySvc: setStatus(Failed) + PaymentStatusHistory
+                    PaySvc->>WalletSvc: releaseHold(walletId, total, reference)
+                    WalletSvc->>WalletSvc: add LedgerEntry(HOLD_RELEASE) + AuditLog
+                    PaySvc->>PaySvc: setStatus(Refunded) + PaymentStatusHistory
+                    PaySvc->>NotifSvc: notifyFailed(userId, reference)
+                    PaySvc-->>API: failed and refunded
+                    API-->>Customer: 422 Unprocessable Entity
+                else Timeout after 10s
+                    Adapter-->>PaySvc: timeout
+                    PaySvc->>PaySvc: setStatus(Unknown) + PaymentStatusHistory
+                    PaySvc->>NotifSvc: notifyUnknown(userId, reference)
+                    PaySvc-->>API: unknown (processing)
+                    API-->>Customer: 202 Accepted
+                end
+            end
+        end
+    end
