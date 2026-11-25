@@ -1,0 +1,112 @@
+@startuml PayLink_Refund_Failed_Payment
+autonumber
+skinparam shadowing false
+skinparam responseMessageBelowArrow true
+
+actor "Customer / Support / System" as Actor
+participant "API / Payment\nProcessing" as PaymentProc
+participant "Accounts and Wallet\n/ Ledger" as WalletMod
+participant "Biller Integration\n/ Biller" as BillerMod
+participant "Audit Log" as AuditMod
+participant "Notifications" as NotifMod
+
+Actor -> PaymentProc : RefundOrReleaseRequest(reference, actorId, reason)
+activate PaymentProc
+
+PaymentProc -> PaymentProc : Load Payment & PaymentStatusHistory\nby reference
+
+alt Payment state is Unknown
+  PaymentProc --> Actor : Denied("Payment is Unknown;\nnever auto-refunded while Unknown")
+else Payment state is Rejected or Refunded (final state)
+  PaymentProc --> Actor : Denied("Payment is in final state;\nno transition allowed")
+else Payment state is Failed
+  PaymentProc -> WalletMod : releaseHold(userId, reference)
+  activate WalletMod
+  note right of WalletMod
+    Computes held balance from LedgerEntry.
+    Releases reserved funds back to
+    available balance via insert-only
+    LedgerEntry (type=HOLD_RELEASE).
+  end note
+  alt No active hold remaining
+    WalletMod --> PaymentProc : NoHoldToRelease
+    deactivate WalletMod
+    PaymentProc --> Actor : Error("Hold already released or missing")
+  else Active hold found
+    WalletMod -> WalletMod : Append LedgerEntry(type=HOLD_RELEASE,\namount=heldAmount, reference, timestampUtc)
+    WalletMod --> PaymentProc : HoldReleased(availableBalance, heldBalance)
+    deactivate WalletMod
+
+    PaymentProc -> PaymentProc : Transition Payment\nFailed -> Refunded\nrecord PaymentStatusHistory
+
+    PaymentProc -> AuditMod : recordAudit(actor=actorId, action="HOLD_RELEASED_REFUNDED",\nreference, heldAmount, reason, timestampUtc)
+    activate AuditMod
+    AuditMod --> PaymentProc : AuditRecorded
+    deactivate AuditMod
+
+    PaymentProc -> NotifMod : sendRefundNotification(userId, reference,\nheldAmount, reason, channels=[SMS, PUSH])
+    activate NotifMod
+    loop Up to 3 retry attempts on delivery failure
+      NotifMod -> NotifMod : Send SMS / PUSH\n(PENDING -> SENT)
+      alt Delivery attempt fails
+        NotifMod -> NotifMod : Wait & retry (up to 3 total attempts)
+      end
+    end
+    opt All 3 attempts fail
+      NotifMod -> NotifMod : Mark Notification status = UNDELIVERED
+    end
+    NotifMod --> PaymentProc : NotificationOutcome
+    deactivate NotifMod
+
+    PaymentProc --> Actor : PaymentRefunded(reference, state=Refunded,\navailableBalance)
+  end
+else Payment state is Completed (FR-27 refund request & support approval)
+  note right of PaymentProc
+    Completed payments have no held funds;
+    money was already settled via CHARGE.
+    Requires support approval and biller
+    refund resolution before wallet credit.
+  end note
+  alt Refund not approved by Support
+    PaymentProc --> Actor : RefundNotApproved(reference, reason)
+  else Refund approved by Support
+    PaymentProc -> AuditMod : recordAudit(actor=supportActorId, action="REFUND_APPROVED",\nreference, amount, reason, timestampUtc)
+    PaymentProc -> BillerMod : requestBillerRefund(reference, billerId, serviceId, amount, reason)
+    activate BillerMod
+    BillerMod --> PaymentProc : BillerRefundResponse(APPROVED / REJECTED / PENDING)
+    deactivate BillerMod
+
+    alt Biller approves / confirms refund
+      PaymentProc -> WalletMod : recordRefund(userId, reference, amount)
+      activate WalletMod
+      WalletMod -> WalletMod : Append LedgerEntry(type=REFUND,\namount=amount, reference, timestampUtc)
+      WalletMod --> PaymentProc : RefundCredited(availableBalance)
+      deactivate WalletMod
+
+      PaymentProc -> PaymentProc : Transition Payment\nCompleted -> Refunded\nrecord PaymentStatusHistory
+
+      PaymentProc -> AuditMod : recordAudit(actor=supportActorId, action="PAYMENT_REFUNDED",\nreference, amount, reason, timestampUtc)
+      PaymentProc -> NotifMod : sendRefundNotification(userId, reference,\namount, reason, channels=[SMS, PUSH])
+      activate NotifMod
+      loop Up to 3 retry attempts on delivery failure
+        NotifMod -> NotifMod : Send SMS / PUSH\n(PENDING -> SENT)
+        alt Delivery attempt fails
+          NotifMod -> NotifMod : Wait & retry (up to 3 total attempts)
+        end
+      end
+      opt All 3 attempts fail
+        NotifMod -> NotifMod : Mark Notification status = UNDELIVERED
+      end
+      NotifMod --> PaymentProc : NotificationOutcome
+      deactivate NotifMod
+
+      PaymentProc --> Actor : RefundCompleted(reference, state=Refunded,\navailableBalance)
+    else Biller rejects or leaves refund pending
+      PaymentProc -> AuditMod : recordAudit(actor=supportActorId, action="BILLER_REFUND_NOT_CONFIRMED",\nreference, status, reason, timestampUtc)
+      PaymentProc --> Actor : RefundPendingOrRejected(reference, status)
+    end
+  end
+end
+
+deactivate PaymentProc
+@enduml
