@@ -42,7 +42,9 @@ npm run build
 
 ## Team
 
-(Rana Ahmed - 20240194)[https://github.com/mayu21i] 
-(Eyad Ahmed - 20242061)[https://github.com/Rayzr1337] 
-(David Mofreh - 20240182)[https://github.com/davee471] 
-(Abdulrahman Sameh - 20240301)[https://github.com/arsameh] 
+| Name | Student ID | GitHub |
+|---|---|---|
+| Eyad Ahmed | 20242061 | [@Rayzr1337](https://github.com/Rayzr1337) |
+| Rana Ahmed | 20240194 | [@mayu21i](https://github.com/mayu21i) |
+| David Mofreh | 20240182 | [@davee471](https://github.com/davee471) |
+| Abdulrahman Sameh | 20240301 | [@arsameh](https://github.com/arsameh) |
