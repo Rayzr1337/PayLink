@@ -135,3 +135,6 @@ See [glossary](glossary.md) for all terms.
 2. **Daily Limit Calculation Scope:**
    - Discrepancy: Section 2.6 defines `5,000 EGP` basic and `30,000 EGP` verified daily limits and `5 EGP` to `10,000 EGP` single-payment limits, without stating whether the limit checks evaluate the bill amount, or the total including service fee.
    - Decision: In FR-18, I evaluated single/daily limits against the payment amount only.
+3. **Biller Refund Protocol:** 
+    - Discrepancy: It is not stated whether the refunds are paid for by PayLink or by the biller. The most logical assumption is it would be the biller, as that is who the payment is out to. But that raises yet another discrepancy, since it is PayLink support that approves or rejects refunds.
+    - Decision: I assumed that the PayLink support acts as the first layer that handles funds still held within PayLink and to reject fraud requests. If the request is found to be legitimate (approved by support) then it is echoed to the relevant biller and handled by them.
