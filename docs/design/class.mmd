@@ -1,0 +1,202 @@
+classDiagram
+    class User {
+        +String name
+        +String phone
+        +String email
+        +Boolean isBlocked
+        +DateTime blockedUntilUtc
+        +UserRole role
+        +VerificationLevel verificationLevel
+    }
+
+    class Wallet {
+        +Decimal availableBalance()
+        +Decimal heldBalance()
+    }
+
+    class LedgerEntry {
+        <<insert-only>>
+        +LedgerEntryType type
+        +Decimal amount
+        +DateTime createdAtUtc
+    }
+
+    class Biller {
+        +String name
+        +Boolean active
+    }
+
+    class BillerService {
+        +String name
+        +List~String~ requiredInputFields
+        +Decimal minAmount
+        +Decimal maxAmount
+        +Boolean active
+    }
+
+    class Payment {
+        +String idempotencyKey
+        +User agentUserId nullable
+        +PaymentChannel channel
+        +PaymentStatus status
+        +Map~String, String~ customerInputs
+        +Decimal billAmount
+        +Decimal serviceFee
+        +Decimal totalAmount
+        +String failureReason
+        +DateTime createdAtUtc
+    }
+
+    class PaymentStatusHistory {
+        +PaymentStatus status
+        +String reason
+        +DateTime changedAtUtc
+    }
+
+    class FeeRule {
+        +FeeRuleType type
+        +Decimal value
+        +Decimal minFee
+        +DateTime startAtUtc
+        +DateTime endAtUtc
+    }
+
+    class FeeTier {
+        +Decimal upToAmount nullable
+        +Decimal fee
+    }
+
+    class LimitConfig {
+        +VerificationLevel verificationLevel
+        +Decimal dailyLimit
+        +Decimal minSinglePayment
+        +Decimal maxSinglePayment
+    }
+
+    class Commission {
+        +Decimal amount
+    }
+
+    class Notification {
+        +NotificationChannel channel
+        +NotificationStatus status
+        +Integer attemptCount
+        +DateTime createdAtUtc
+    }
+
+    class AuditLog {
+        +DateTime whenUtc
+        +String what
+        +String why
+        +String entityType
+        +String entityId
+    }
+
+    class SettlementRecord {
+        +String externalReference
+        +Decimal amount
+        +DateTime settledAtUtc
+    }
+
+    class ReconciliationReport {
+        +DateTime reportDateUtc
+        +DateTime createdAtUtc
+    }
+
+    class ReconciliationDifference {
+        +String differenceType
+        +Decimal amount
+        +String details
+    }
+
+    class UserRole {
+        <<enumeration>>
+        CUSTOMER
+        AGENT
+        SUPPORT
+        ADMIN
+    }
+
+    class VerificationLevel {
+        <<enumeration>>
+        BASIC
+        VERIFIED
+    }
+
+    class PaymentChannel {
+        <<enumeration>>
+        APP
+        AGENT_TERMINAL
+    }
+
+    class PaymentStatus {
+        <<enumeration>>
+        INITIATED
+        FUNDS_HELD
+        SENT_TO_BILLER
+        UNKNOWN
+        FAILED
+        COMPLETED
+        REJECTED
+        REFUNDED
+    }
+
+    class LedgerEntryType {
+        <<enumeration>>
+        TOP_UP
+        HOLD
+        HOLD_RELEASE
+        CHARGE
+        FEE_INCOME
+        COMMISSION
+        REFUND
+    }
+
+    class FeeRuleType {
+        <<enumeration>>
+        FIXED
+        PERCENTAGE
+        TIERED
+        PROMOTION
+    }
+
+    class NotificationChannel {
+        <<enumeration>>
+        SMS
+        EMAIL
+        PUSH
+    }
+
+    class NotificationStatus {
+        <<enumeration>>
+        PENDING
+        SENT
+        UNDELIVERED
+    }
+
+    User "1" --> "1" Wallet : owns
+    Wallet "1" --> "0..*" LedgerEntry : ledger entries
+    User "1" --> "0..*" Payment : customer
+    User "0..1" --> "0..*" Payment : agent
+    Biller "1" --> "1..*" BillerService : offers
+    BillerService "1" --> "0..*" Payment : selected for
+    Payment "1" --> "0..*" LedgerEntry : may create
+    Payment "1" --> "1..*" PaymentStatusHistory : status history
+    Biller "0..1" --> "0..*" FeeRule : biller fee rules
+    BillerService "0..1" --> "0..*" FeeRule : service fee rules
+    FeeRule "1" --> "0..*" FeeTier : tiers
+    Payment "1" --> "0..1" Commission : may generate
+    User "1" --> "0..*" Commission : agent receives
+    User "1" --> "0..*" Notification : receives
+    Payment "1" --> "0..*" Notification : triggers
+    User "1" --> "0..*" AuditLog : actor
+    LedgerEntry "0..1" --> "1..*" AuditLog : audited by
+    Biller "1" --> "0..*" SettlementRecord : supplies
+    ReconciliationReport "1" --> "0..*" SettlementRecord : contains
+    ReconciliationReport "1" --> "0..*" ReconciliationDifference : reports
+    SettlementRecord "0..1" --> "0..*" ReconciliationDifference : may involve
+    Payment "0..1" --> "0..*" ReconciliationDifference : may involve
+    Payment "0..1" --> "0..*" SettlementRecord : matched by
+    Biller "1" --> "0..*" ReconciliationReport : reported for
+
+    note for User "Module grouping\nAccounts & Wallet: User, Wallet, LedgerEntry\nBiller Catalog: Biller, BillerService\nPayment Processing: Payment, PaymentStatusHistory\nFees & Commissions: FeeRule, FeeTier, Commission\nFraud Checks: LimitConfig\nNotifications: Notification\nReconciliation: SettlementRecord, ReconciliationReport, ReconciliationDifference\nAudit: AuditLog"
