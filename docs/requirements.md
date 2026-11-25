@@ -3,8 +3,21 @@
 See [glossary](glossary.md) for all terms.
 
 ## 1. Problem summary
+PayLink is a bill-payment and wallet system that allows customers to pay utility bills, including electricity, water, mobile and internet, through a mobile app or with assistance from agents using PayLink terminals. The system handles the complete payment process: identifying the customer, checking limits and available funds, retrieving bill details, calculating fees, holding the required amount in the Wallet, sending the payment to the biller, processing its response, and notifying the customer. It also handles failed or delayed payments, refunds, and daily reconciliation against settlement files. Wallet balances are calculated from insert-only LedgerEntry records, which are never updated or deleted.
+
+Money correctness is the main risk because PayLink holds customers' money. A duplicate charge, an incorrect deduction, or a payment recorded as successful when the biller never received it can cause financial losses and damage customer trust. The system must therefore maintain accurate ledger entries and handle failures without charging customers incorrectly. Additionally, billers use different communication protocols and payment processes: some use REST and JSON, others use SOAP-style XML, asynchronous callbacks, or batch CSV files. PayLink must support these differences without requiring changes to the rest of the system whenever a new biller is added.
 
 ## 2. Stakeholders
+| Stakeholder      | Interest                                                                                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Customers        | Pay bills conveniently through the mobile app, view their available balance and held balance, track payment history, receive notifications, and ensure they are charged correctly.     |
+| Agents           | Pay bills on behalf of customers through PayLink terminals and receive commissions for completed payments.                                                                             |
+| Billers          | Receive customer payments accurately and on time, provide bill inquiry and payment responses, and supply settlement files for reconciliation.                                          |
+| Support          | Search payments by reference, inspect their full history, investigate reconciliation differences, and assist with account issues and refund requests.                                  |
+| Admins           | Add, edit, and disable billers and services; edit fee and limit values without redeploying; and view daily totals of payments, fees earned, commissions paid, and failures per biller. |
+| Management       | Ensure PayLink operates reliably, maintains financial correctness, supports business growth through new billers, and earns revenue through service fees.                               |
+| Regulators       | Ensure PayLink handles customer funds responsibly, maintains accurate financial records, and can provide accountability for money movements and administrative actions.                |
+| Development team | Build, test, maintain, and extend PayLink while ensuring payment correctness, reliable integrations, and minimal impact when billers change their protocols or requirements.           |
 
 ## 3. User stories
 
@@ -194,10 +207,10 @@ See [glossary](glossary.md) for all terms.
 
 - As a customer, I want payments exceeding PayLink's single-payment or daily verification-level limits to be rejected with an explicit reason, so that my account stays within configured EGP spending bounds.
 - Acceptance Criteria:
-  1. Given a `User` initiates a payment below `5.00` EGP or above `10000.00` EGP (outside `LimitConfig` single-payment bounds of `5` EGP to `10,000` EGP), when limit validation runs, then the payment transitions from `Initiated` (`INITIATED`) to `Rejected` (`REJECTED`) with a rejection reason specifying the single-payment limit breach, and no `HOLD` `LedgerEntry` is created.
-  2. Given a `User` with `verificationLevel` `BASIC` has `4800.00` EGP in non-rejected/non-failed/non-refunded payments today (UTC), when the `User` submits a payment of `300.00` EGP (total `5100.00` EGP > `5000.00` EGP daily limit), then `DailyLimitRule` rejects the payment (`Rejected` / `REJECTED`) with a daily limit reason for `BASIC` accounts.
-  3. Given a `User` with `verificationLevel` `VERIFIED` has `25000.00` EGP in payments today (UTC), when the `User` submits a payment of `5000.00` EGP (total `30000.00` EGP <= `30000.00` EGP daily limit) within `5` EGP to `10,000` EGP, then `DailyLimitRule` passes and the payment advances to `FundsHeld` (`FUNDS_HELD`).
-
+  1. Given a `User` initiates a payment with a `billAmount` below `5.00` EGP, when limit validation runs, then the payment transitions from `Initiated` (`INITIATED`) to `Rejected` (`REJECTED`) with a rejection reason specifying the minimum payment, and no `HOLD` `LedgerEntry` is created.
+  2. Given a `User` with `verificationLevel` `BASIC` has `4800.00` EGP of `billAmount + serviceFee` in payments today (UTC, excluding `Rejected`, `Failed`, and `Refunded` payments), when the `User` submits an ElectroCo payment with `billAmount` `300.00` EGP and service fee `2.50` EGP (new total `5102.50` EGP > `5000.00` EGP daily limit), then `DailyLimitRule` rejects the payment (`Rejected` / `REJECTED`) with a daily limit reason for `BASIC` accounts. When instead the `billAmount` is `197.50` EGP (new total exactly `5000.00` EGP), then `DailyLimitRule` passes.
+  3. Given a `User` with `verificationLevel` `VERIFIED` has `25000.00` EGP of `billAmount + serviceFee` in payments today (UTC), when the `User` submits an ElectroCo payment with `billAmount` `4997.50` EGP and service fee `2.50` EGP (new total exactly `30000.00` EGP <= `30000.00` EGP daily limit), then `DailyLimitRule` passes and the payment advances to `FundsHeld` (`FUNDS_HELD`).
+  4. Given an ElectroCo payment with `billAmount` `9999.00` EGP and service fee `2.50` EGP (`billAmount + serviceFee` = `10001.50` EGP > `10000.00` EGP single-payment maximum), when limit validation runs, then the payment is `Rejected` (`REJECTED`) with a reason specifying the single-payment limit, and no `HOLD` `LedgerEntry` is created; when the `billAmount` is `9997.50` EGP (total exactly `10000.00` EGP), then the single-payment check passes.
 ---
 
 #### FR-19: More than 5 payments in 60 seconds blocks the account for 10 minutes (Priority: Should)
@@ -279,9 +292,24 @@ See [glossary](glossary.md) for all terms.
   3. Given a `User` with `role` `CUSTOMER`, `AGENT`, or `SUPPORT` (not `ADMIN`) requests the daily totals report, when the request is evaluated, then access is denied with an authorization error.
 
 ## 4. Non-functional requirements
+| ID    | Quality       | Requirement                                                                                                                                       | How it is measured                                                                                                                                                                                           |
+| ----- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| NFR-1 | Correctness   | The system must produce zero double charges and zero negative Wallet balances when processing duplicate payment requests and concurrent payments. | Jest integration tests using concurrent requests against the same Wallet and repeated requests with the same idempotency key. Pass if there are zero duplicate charges and zero negative available balances. |
+| NFR-2 | Performance   | The system must sustain **100 payments per second for 1 minute** against the mock billers.                                                        | Run a load test against the NestJS application and mock billers. Pass if the system sustains the target throughput for the full 60 seconds. Include the test in the GitHub Actions pipeline.                 |
+| NFR-3 | Resilience    | An outage of one biller must not prevent successful payments to other billers.                                                                    | Jest integration test: simulate one biller becoming unavailable while sending payments to another available biller. Pass if payments to the available biller still complete successfully.                    |
+| NFR-4 | Modifiability | Adding a new biller must require changes only to the Biller Integration module and configuration, without modifying existing modules.             | Add a mock biller through a new integration and configuration. Verify that existing modules remain unchanged and existing integration tests still pass.                                                      |
+| NFR-5 | Auditability  | **100% of money movements** must have an associated audit record containing who performed the action, when it occurred, and why.                  | Jest integration tests covering every money movement type. Compare recorded money movements against AuditLog entries. Pass if every movement has a complete corresponding audit record.                      |
+| NFR-6 | Testability   | Domain logic must maintain at least **70% line coverage**.                                                                                        | Generate a Jest coverage report using `--coverage` in GitHub Actions. Configure the pipeline to fail if domain logic coverage falls below 70%.                                                               |
+| NFR-7 | Correctness   | All monetary calculations and stored monetary values must use exact Decimal types and must never rely on floating-point arithmetic.               | Jest unit tests for fee calculations, commissions, holds, charges, and refunds. Verify exact expected values and Decimal persistence through Prisma integration tests.                                       |
+| NFR-8 | Modifiability | Business rules, including payment limits, fees, commissions, and timeouts, must be configurable rather than hardcoded.                            | Jest tests that change configuration values and verify that calculations and payment validation use the updated values without source-code changes.                                                          |
 
 ## 5. Priorities
 
+| Priority   | FR IDs                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Must**   | FR-1, FR-3, FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-18, FR-20, FR-22, FR-25 |
+| **Should** | FR-2, FR-17, FR-19, FR-21, FR-23, FR-24, FR-26                                                                              |
+| **Could**  | FR-27, FR-28                                                                                                                |
 ## 6. Ambiguities and decisions
 
 
@@ -351,19 +379,19 @@ See [glossary](glossary.md) for all terms.
 
 * **Reason:** FR-27 and the glossary require refunds of completed payments, and `Refunded` is already a final state, so the only change to the life cycle is one extra, support-gated transition.
 
-
 ---
 
 
-6. **Question:** Who pays for a refund (PayLink or the biller), and what is support's role in approving it?
+6. **Question:** When support refunds a `Completed` payment, is the `REFUND` amount the bill amount or the bill plus fee, and are `FEE_INCOME` and the agent's `COMMISSION` reversed?
 
-* **Where it comes from:** Section 2.4, FR-27, and the support role in Section 3.2.
+* **Where it comes from:** FR-27, FR-16, and FR-17.
 
-* **Options considered:** PayLink pays the refund from its own funds, or the biller pays it back since it received the payment.
+* **Options considered:** Refund only the bill amount, refund the bill amount plus the service fee, or refund the total and also reverse `FEE_INCOME` and any `COMMISSION`.
 
-* **Decision:** PayLink support is the first layer. It handles funds still held within PayLink and rejects fraudulent requests. If a request is legitimate and support approves it, it is passed on to the relevant biller, which handles it.
+* **Decision:** Refund the total the customer paid (`billAmount + serviceFee`). Reversing `FEE_INCOME` and the agent's `COMMISSION` is out of scope.
 
-* **Reason:** The biller is the party that received the money, but only PayLink support can approve or reject a refund request.
+* **Reason:** The customer should get back everything they paid, and FR-27 is a Could, so reversing fee income and commission would add ledger rules the brief does not define.
 
 
 ---
+
