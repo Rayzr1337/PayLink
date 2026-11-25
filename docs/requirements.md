@@ -22,7 +22,111 @@ Money correctness is the main risk because PayLink holds customers' money. A dup
 ## 3. User stories
 
 ### 3.1 Accounts and wallet (Rana)
+### FR-1: Register and get a basic verification level
 
+**Priority:** Must  
+**Story:** As a customer, I want to register for a PayLink account, so that I can use wallet services.
+
+**Acceptance criteria**
+
+1. Given valid registration details that are not already registered, when I submit them, then the system creates a `User` with role `CUSTOMER` and verification level `BASIC`.
+2. Given required registration details are missing or invalid, when I submit them, then no `User` is created and I see which details need correction.
+3. Given the submitted account identifier is already registered, when I submit the details, then no duplicate `User` is created and I see that the account already exists.
+
+### FR-2: Upgrade a customer to verified, which raises limits
+
+**Priority:** Should  
+**Story:** As a customer, I want to upgrade my verification level, so that I can make payments within the higher verified daily limit.
+
+**Acceptance criteria**
+
+1. Given my `User` has verification level `BASIC`, when my verification is approved, then the verification level changes to `VERIFIED`.
+2. Given my verification level changes from `BASIC` to `VERIFIED`, when my daily limit is checked, then it is 30,000 EGP instead of 5,000 EGP.
+3. Given my verification level is `BASIC` and my daily payment total is 4,000 EGP, when I attempt a payment with a total amount of 1,001 EGP, then the payment becomes `Rejected` because the resulting daily total would exceed 5,000 EGP.
+4. Given my verification level is `VERIFIED` and my daily payment total is 29,000 EGP, when I attempt a payment with a total amount of 1,001 EGP, then the payment becomes `Rejected` because the resulting daily total would exceed 30,000 EGP.
+5. Given my verification is rejected or incomplete, when the verification result is recorded, then my verification level remains `BASIC` and my daily limit remains 5,000 EGP.
+
+### FR-3: View wallet available balance, held balance, and transaction history
+
+**Priority:** Must  
+**Story:** As a customer, I want to view my wallet’s available balance, held balance, and transaction history, so that I can track my funds and money movements.
+
+**Acceptance criteria**
+
+1. Given my `Wallet` has ledger entries, when I view it, then the system displays the available balance and held balance in EGP as `Decimal` values computed from the ledger.
+2. Given my wallet has ledger entries, when I view transaction history, then each entry displays its type, amount in EGP, and timestamp in UTC.
+3. Given a `HOLD` `LedgerEntry` exists for a payment, when I view my wallet, then its amount is reflected in held balance and excluded from available balance.
+4. Given I request another customer’s wallet or transaction history, when the request is processed, then access is denied and no wallet or ledger information is disclosed.
+
+### FR-4: Top up the wallet by simulated card or agent cash
+
+**Priority:** Must  
+**Story:** As a customer, I want to top up my wallet using a simulated card or agent cash, so that I can fund payments.
+
+**Acceptance criteria**
+
+1. Given a valid top-up amount and a successful simulated card transaction, when the top-up completes, then the system creates a `TOP_UP` `LedgerEntry` for that `Decimal` EGP amount.
+2. Given an agent accepts cash for a customer’s top-up, when the agent records the top-up, then the system creates a `TOP_UP` `LedgerEntry` for that `Decimal` EGP amount in the customer’s wallet.
+3. Given a simulated card top-up is declined, when the attempt ends, then no `TOP_UP` `LedgerEntry` is created and the wallet’s available balance is unchanged.
+4. Given the requested top-up amount is zero or negative, when the request is submitted, then it is rejected and no `TOP_UP` `LedgerEntry` is created.
+
+### FR-5: Every balance change creates a LedgerEntry, and balances are computed from the ledger
+
+**Priority:** Must  
+**Story:** As a customer, I want each change to my wallet funds recorded as a ledger entry, so that the available balance and held balance can be computed accurately.
+
+**Acceptance criteria**
+
+1. Given an accepted money movement changes a wallet’s available balance or held balance, when the movement is processed, then the system creates the corresponding `LedgerEntry` with a `Decimal` EGP amount.
+2. Given a `LedgerEntry` has been recorded, when a correction is needed, then the original entry is not updated or deleted and the correction is recorded as a new `LedgerEntry`.
+3. Given a wallet has ledger entries, when its available balance and held balance are calculated, then both are computed from its ledger entries rather than stored as editable values.
+4. Given a wallet has no ledger entries, when its balances are calculated, then its available balance and held balance are both 0 EGP.
+
+### FR-6: Admin can add, edit, and disable billers and services
+
+**Priority:** Must  
+**Story:** As an admin, I want to add, edit, and disable billers and services, so that the catalog reflects the services available to customers.
+
+**Acceptance criteria**
+
+1. Given valid details, when an admin adds a `Biller` or `BillerService`, then it is created and shown as active in the catalog.
+2. Given an active `Biller` or `BillerService`, when an admin edits its permitted details, then the saved details are shown in the catalog.
+3. Given an active `Biller` or `BillerService`, when an admin disables it, then it is no longer listed as available for new payments.
+4. Given a customer, agent, or support employee attempts to add, edit, or disable a biller or service, when the request is processed, then access is denied and catalog data remains unchanged.
+
+### FR-7: Customer can see the list of billers and the input fields each requires
+
+**Priority:** Must  
+**Story:** As a customer, I want to see the list of available billers and the input fields each requires, so that I can provide the details needed for a bill payment.
+
+**Acceptance criteria**
+
+1. Given active billers and services exist, when I view the catalog, then the system lists the available `Biller` and `BillerService` names.
+2. Given a `BillerService` has required input fields, when I view that service, then the system displays each required field.
+3. Given a `Biller` or `BillerService` is disabled, when I view the catalog, then it is not presented as available for a new payment.
+
+### FR-24: Admin can edit fee and limit values without redeploying
+
+**Priority:** Should  
+**Story:** As an admin, I want to edit fee and limit values without redeploying PayLink, so that updated values can be used without a software release.
+
+**Acceptance criteria**
+
+1. Given an admin submits a valid fee value, when the change is saved, then the new fee value is used for subsequent applicable payments without redeploying PayLink.
+2. Given an admin submits valid daily or single-payment limit values, when the change is saved, then subsequent payment checks use the updated limits without redeploying PayLink.
+3. Given an admin submits a fee or limit value outside the permitted format or range, when the change is saved, then it is rejected and the existing value remains in effect.
+4. Given a fee or limit value is changed, when the change is saved, then the action is recorded in the `AuditLog`.
+
+### FR-25: Every money movement and admin action is written to the AuditLog
+
+**Priority:** Must  
+**Story:** As an admin, I want every money movement and admin action recorded in the audit log, so that PayLink activity can be traced.
+
+**Acceptance criteria**
+
+1. Given a money movement is recorded, when the movement is processed, then the system automatically creates an `AuditLog` entry containing who performed it, when in UTC, what occurred, and why.
+2. Given an admin action is processed, when the action occurs, then the system automatically creates an `AuditLog` entry containing who performed it, when in UTC, what occurred, and why.
+3. Given a money movement or admin action is processed, when its `AuditLog` entry is saved, then the entry includes the actor, UTC timestamp, action details, and reason.
 ### 3.2 Payments (David)
 
 ### FR-8: Bill inquiry before payment
@@ -313,85 +417,140 @@ Money correctness is the main risk because PayLink holds customers' money. A dup
 ## 6. Ambiguities and decisions
 
 
-1. **Question:** Do daily and max limits apply to `billAmount` only or `billAmount + serviceFee`?
+1. **Question:** Do daily and maximum single-payment limits apply to `billAmount` only or `billAmount + serviceFee`?
 
-* **Where it comes from:** Section 2.2 (steps 3–4) and Section 2.6 (limits).
+   **Where it comes from:** Section 2.2 (steps 3–4) and Section 2.6 (limits).
 
-* **Options considered:** Check `billAmount` only, or check `billAmount + serviceFee`.
+   **Options considered:** Apply the limits to `billAmount` only; apply the daily and maximum limits to `billAmount + serviceFee` and the minimum limit to `billAmount`.
 
-* **Decision:** Check `billAmount + serviceFee` for daily and max limits, and check `billAmount` (min 5 EGP) for the minimum payment.
+   **Decision:** Apply daily and maximum single-payment limits to `billAmount + serviceFee`; apply the minimum single-payment limit to `billAmount`.
 
-* **Reason:** Keeps total wallet spend inside the limit while still allowing small bills plus the fee.
-
-
+   **Reason:** This keeps total wallet spending within the limit while allowing small bills plus the fee.
 ---
-
 
 2. **Question:** What should happen if someone reuses an `idempotencyKey` with a different amount or biller?
 
-* **Where it comes from:** Section 2.7 (#1) and FR-10.
+   **Where it comes from:** Section 2.7 (#1) and FR-10.
 
-* **Options considered:** Return the old result anyway, or reject with `409 Conflict` if the request details differ.
+   **Options considered:** Return the old result anyway; reject with `409 Conflict` if the request details differ.
 
-* **Decision:** Reject with `409 Conflict` when the request details do not match.
+   **Decision:** Reject with `409 Conflict` when the request details do not match.
 
-* **Reason:** Stops accidental duplicate or wrong payments if a client reuses a key.
+   **Reason:** This prevents an accidentally reused key from charging for the wrong payment.
+---
 
+3. **Question:** Is `Failed -> Refunded` automatic or does it require support approval?
+
+   **Where it comes from:** Section 2.5 and FR-27.
+
+   **Options considered:** Require support approval for all refunds; release the hold automatically when a payment becomes `Failed`.
+
+   **Decision:** Release the hold automatically with `HOLD_RELEASE` when a payment becomes `Failed`; support approval applies to refunds of `Completed` payments.
+
+   **Reason:** This returns held funds when a biller refuses payment while keeping support approval for completed-payment refunds.
 
 ---
 
+4. **Question:** When TopUpNet replies “accepted” first, is the payment `SentToBiller` or `Unknown`?
 
-3. **Question:** Is `Failed -> Refunded` automatic or waiting for support approval?
+   **Where it comes from:** Sections 2.4 and 2.5.
 
-* **Where it comes from:** Section 2.5 and FR-27.
+   **Options considered:** Set the payment to `Unknown` immediately; keep it in `SentToBiller` until a callback or timeout.
 
-* **Options considered:** Require support approval for all refunds, or release the hold automatically on `Failed`.
+   **Decision:** Keep it in `SentToBiller` after “accepted”; move it to `Unknown` only if the call times out after 10 seconds.
 
-* **Decision:** Release the hold automatically (`HOLD_RELEASE`) when a payment becomes `Failed`; support approval is for `Completed` refunds (FR-27).
+   **Reason:** This follows the lifecycle in Section 2.5.
+---
 
-* **Reason:** Matches Section 2.5 and returns money right away when a biller refuses.
+5. **Question:** Can a `Completed` payment become `Refunded`, given that Section 2.5 calls `Completed` final and only lists `Failed -> Refunded`?
 
+   **Where it comes from:** Section 2.5, FR-27, and `glossary.md` (`REFUND`).
+
+   **Options considered:** Keep `Completed` final and remove FR-27; allow `Completed -> Refunded` only through a support-approved refund.
+
+   **Decision:** Allow a support-approved refund of a `Completed` payment, recording a `REFUND` `LedgerEntry` and moving the payment to `Refunded`. `Refunded` remains final.
+
+   **Reason:** FR-27 and the glossary include refunds of completed payments.
 
 ---
 
+6. **Question:** For a support-approved refund of a `Completed` payment, is the `REFUND` amount the bill amount or the bill amount plus fee, and are `FEE_INCOME` and `COMMISSION` reversed?
 
-4. **Question:** When TopUpNet replies "accepted" first, is the payment `SentToBiller` or `Unknown`?
+   **Where it comes from:** FR-27, FR-16, and FR-17.
 
-* **Where it comes from:** Section 2.4 and Section 2.5.
+   **Options considered:** Refund only the bill amount; refund the bill amount plus service fee; refund the total and also reverse `FEE_INCOME` and any `COMMISSION`.
 
-* **Options considered:** Set `Unknown` right away, or keep in `SentToBiller` until callback or timeout.
+   **Decision:** Refund the total the customer paid (`billAmount + serviceFee`). Reversing `FEE_INCOME` and agent `COMMISSION` is out of scope.
 
-* **Decision:** Keep in `SentToBiller` on "accepted"; move to `Unknown` only if the call times out (>10s).
-
-* **Reason:** Matches Section 2.5 where `SentToBiller` can move to `Completed` or `Failed`.
-
+   **Reason:** The customer gets back the full amount paid, while the brief does not define fee or commission reversal rules.
 
 ---
 
+7. **Question:** What registration details and account identifier are required for FR-1?
 
-5. **Question:** Can a `Completed` payment become `Refunded`, given that Section 2.5 says `Completed` is final and only lists `Failed -> Refunded`?
+   **Where it comes from:** FR-1, “Register and get a basic verification level.”
 
-* **Where it comes from:** Section 2.5 (payment life cycle), FR-27, and `glossary.md` (`REFUND`).
+   **Options considered:** Specify exact required fields in the story; leave registration fields to the product or design specification.
 
-* **Options considered:** Keep `Completed` final and drop FR-27, or allow `Completed -> Refunded` only through a support-approved refund request.
+   **Decision:** Use the fields defined by the product brief or team design and name them in the acceptance criteria once confirmed.
 
-* **Decision:** Support approval of a refund on a `Completed` payment creates a `REFUND` `LedgerEntry` and moves the payment from `Completed` to `Refunded`. `Refunded` stays final afterward.
-
-* **Reason:** FR-27 and the glossary require refunds of completed payments, and `Refunded` is already a final state, so the only change to the life cycle is one extra, support-gated transition.
-
----
-
-
-6. **Question:** When support refunds a `Completed` payment, is the `REFUND` amount the bill amount or the bill plus fee, and are `FEE_INCOME` and the agent's `COMMISSION` reversed?
-
-* **Where it comes from:** FR-27, FR-16, and FR-17.
-
-* **Options considered:** Refund only the bill amount, refund the bill amount plus the service fee, or refund the total and also reverse `FEE_INCOME` and any `COMMISSION`.
-
-* **Decision:** Refund the total the customer paid (`billAmount + serviceFee`). Reversing `FEE_INCOME` and the agent's `COMMISSION` is out of scope.
-
-* **Reason:** The customer should get back everything they paid, and FR-27 is a Could, so reversing fee income and commission would add ledger rules the brief does not define.
-
+   **Reason:** FR-1 does not define registration fields or duplicate-account matching.
 
 ---
 
+8. **Question:** What verification evidence and approval process are required for FR-2?
+
+   **Where it comes from:** FR-2, “Upgrade a customer to verified, which raises limits.”
+
+   **Options considered:** Automatic verification; manual admin review; another defined verification flow.
+
+   **Decision:** Treat approval as the trigger for changing `BASIC` to `VERIFIED` until the brief specifies the process.
+
+   **Reason:** FR-2 specifies the level and limit change, but not how verification is approved.
+---
+
+9. **Question:** What minimum, maximum, or daily limits apply to top-ups in FR-4?
+
+   **Where it comes from:** FR-4, “Top up the wallet by simulated card or agent cash,” and the payment limit rules.
+
+   **Options considered:** Apply payment limits; define separate top-up limits; leave top-up limits unspecified.
+
+   **Decision:** Define top-up limits separately before adding them to the acceptance criteria.
+
+   **Reason:** The payment limits do not specify limits for top-ups.
+
+---
+
+10. **Question:** Can a `BillerService` be disabled independently of its parent `Biller`?
+
+    **Where it comes from:** FR-6, “Admin can add, edit, and disable billers and services.”
+
+    **Options considered:** Allow independent service disabling; disabling a biller also disables all its services.
+
+    **Decision:** Allow admins to disable either a biller or an individual service.
+
+    **Reason:** FR-6 names billers and services as separate items admins can manage.
+---
+
+11. **Question:** Which fee and limit values may admins edit in FR-24, and what are their valid ranges?
+
+    **Where it comes from:** FR-24, “Admin can edit fee and limit values without redeploying.”
+
+    **Options considered:** Define editable values and ranges in the story; define them in a separate configuration specification.
+
+    **Decision:** Use the approved fee and limit configuration rules, and record each change in the `AuditLog`.
+
+    **Reason:** FR-24 does not list editable fields or validation ranges.
+---
+
+12. **Question:** What should happen if the system cannot write an `AuditLog` entry for FR-25?
+
+    **Where it comes from:** FR-25, “Every money movement and admin action is written to the `AuditLog`,” and NFR-5.
+
+    **Options considered:** Reject or roll back the money movement or admin action; allow it and retry audit recording.
+
+    **Decision:** Define an atomic or recoverable audit-write policy before implementation.
+
+    **Reason:** The requirements mandate audit records for every money movement but do not specify how to handle audit-write failures.
+
+---

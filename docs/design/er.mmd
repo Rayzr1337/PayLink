@@ -1,0 +1,172 @@
+erDiagram
+    User ||--|| Wallet : owns
+    Wallet ||--o{ LedgerEntry : has
+    User ||--o{ Payment : customer
+    User o|--o{ Payment : agent
+    Biller ||--|{ BillerService : offers
+    BillerService ||--o{ Payment : selected_for
+    Payment o|--o{ LedgerEntry : may_create
+    Payment ||--|{ PaymentStatusHistory : has
+    Biller o|--o{ FeeRule : configures
+    BillerService o|--o{ FeeRule : configures
+    FeeRule ||--o{ FeeTier : has
+    Payment ||--o| Commission : may_generate
+    User ||--o{ Commission : agent_receives
+    User ||--o{ Notification : receives
+    Payment ||--o{ Notification : triggers
+    User ||--o{ AuditLog : actor
+    LedgerEntry |o--|{ AuditLog : audited_by
+    Biller ||--o{ SettlementRecord : supplies
+    ReconciliationReport ||--o{ SettlementRecord : contains
+    ReconciliationReport ||--o{ ReconciliationDifference : reports
+    SettlementRecord o|--o{ ReconciliationDifference : may_involve
+    Payment o|--o{ ReconciliationDifference : may_involve
+    Payment o|--o{ SettlementRecord : matched_by
+    Biller ||--o{ ReconciliationReport : reported_for
+
+    User {
+        string userId PK
+        string name
+        string phone UK
+        string email
+        boolean isBlocked
+        datetime blockedUntilUtc
+        string role
+        string verificationLevel
+    }
+
+    Wallet {
+        string walletId PK
+        string userId FK,UK
+    }
+
+    LedgerEntry {
+        string ledgerEntryId PK
+        string walletId FK
+        string paymentId FK "nullable"
+        string type
+        decimal amount
+        datetime createdAtUtc
+    }
+
+    Biller {
+        string billerId PK
+        string name
+        boolean active
+    }
+
+    BillerService {
+        string billerServiceId PK
+        string billerId FK
+        string name
+        string requiredInputFields
+        decimal minAmount
+        decimal maxAmount
+        boolean active
+    }
+
+    %% UNIQUE (userId, idempotencyKey)
+    Payment {
+        string paymentId PK
+        string userId FK
+        string agentUserId FK "nullable"
+        string billerServiceId FK
+        string idempotencyKey
+        string channel
+        string status
+        string customerInputs
+        decimal billAmount
+        decimal serviceFee
+        decimal totalAmount
+        string failureReason "nullable"
+        datetime createdAtUtc
+    }
+
+    PaymentStatusHistory {
+        string paymentStatusHistoryId PK
+        string paymentId FK
+        string status
+        string reason
+        datetime changedAtUtc
+    }
+
+    FeeRule {
+        string feeRuleId PK
+        string billerId FK "nullable"
+        string billerServiceId FK "nullable"
+        string type
+        decimal value
+        decimal minFee
+        datetime startAtUtc
+        datetime endAtUtc
+    }
+
+    FeeTier {
+        string feeTierId PK
+        string feeRuleId FK
+        decimal upToAmount "nullable"
+        decimal fee
+    }
+
+    LimitConfig {
+        string limitConfigId PK
+        string verificationLevel
+        decimal dailyLimit
+        decimal minSinglePayment
+        decimal maxSinglePayment
+    }
+
+    Commission {
+        string commissionId PK
+        string paymentId FK
+        string agentUserId FK
+        decimal amount
+    }
+
+    Notification {
+        string notificationId PK
+        string userId FK
+        string paymentId FK
+        string channel
+        string status
+        int attemptCount
+        datetime createdAtUtc
+    }
+
+    AuditLog {
+        string auditLogId PK
+        string actorUserId FK
+        string ledgerEntryId FK "nullable"
+        datetime whenUtc
+        string what
+        string why
+        string entityType
+        string entityId
+    }
+
+    SettlementRecord {
+        string settlementRecordId PK
+        string billerId FK
+        string reportId FK
+        string paymentId FK "nullable"
+        string externalReference
+        decimal amount
+        datetime settledAtUtc
+    }
+
+    ReconciliationReport {
+        string reportId PK
+        string billerId FK
+        datetime reportDateUtc
+        datetime createdAtUtc
+    }
+
+    ReconciliationDifference {
+        string differenceId PK
+        string reportId FK
+        string settlementRecordId FK "nullable"
+        string paymentId FK "nullable"
+        string differenceType
+        decimal amount
+        string details
+    }
