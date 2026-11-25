@@ -1,0 +1,156 @@
+@startuml PayLink_Use_Case
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actor {
+  BackgroundColor #FDFDFD
+  BorderColor #333333
+}
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #2B5B84
+}
+
+' Primary Actors
+actor "Customer" as Customer
+actor "Agent" as Agent
+actor "Support Employee" as Support
+actor "Admin" as Admin
+
+' Secondary / External Actors
+actor "ElectroCo\n(Biller - REST/JSON)" as ElectroCo
+actor "AquaCo\n(Biller - SOAP/XML)" as AquaCo
+actor "TopUpNet\n(Biller - Async REST/JSON)" as TopUpNet
+actor "NetCo\n(Biller - Batch CSV)" as NetCo
+actor "Notification Provider\n(SMS / Email / Push)" as NotifProvider
+actor "Top-Up Payment Gateway\n(Simulated Card)" as TopUpGateway
+
+rectangle "PayLink System" {
+
+  ' Accounts & Wallet
+  usecase "Register Account" as UC_Register
+  usecase "Log In" as UC_Login
+  usecase "Upgrade Verification Level\n(FR-2)" as UC_UpgradeVerif
+  usecase "View Available & Held Balance\nand Transaction History (FR-3, FR-5)" as UC_ViewWallet
+  usecase "Top Up Wallet\n(FR-4)" as UC_TopUp
+  usecase "Hold Funds\n(FR-12)" as UC_HoldFunds
+  usecase "Release Held Funds\n(FR-12)" as UC_ReleaseHold
+  usecase "Settle Charge, Fee Income\n& Commission (FR-5, FR-16, FR-17)" as UC_SettleCharge
+  usecase "Issue Refund Ledger Entry\n(FR-27)" as UC_IssueRefund
+
+  ' Biller Catalog & Inquiry
+  usecase "Browse Billers, Services\n& Required Fields (FR-7)" as UC_BrowseBillers
+  usecase "Run Bill Inquiry\n(FR-8)" as UC_BillInquiry
+  usecase "Calculate Service Fee\n& Total (FR-8, FR-16)" as UC_CalcFee
+
+  ' Payment Processing & Fraud Checks
+  usecase "Pay Bill from Wallet\n(FR-9)" as UC_PayBill
+  usecase "Pay Bill on Behalf of Customer\n& Earn Commission (FR-17)" as UC_AgentPayBill
+  usecase "Enforce Idempotency\n(FR-10)" as UC_Idempotency
+  usecase "Execute Fraud Checks\n(Daily Limit, Velocity, Blocked) (FR-18, FR-19)" as UC_FraudCheck
+  usecase "Handle Biller Timeout\n& Schedule Retries (FR-13)" as UC_TimeoutRetry
+  usecase "Handle TopUpNet Async Callback\n(FR-14)" as UC_TopUpCallback
+  usecase "Process NetCo Batch File\n(FR-15)" as UC_NetCoBatch
+
+  ' Notifications & Audit
+  usecase "Send Completion / Failure\nNotifications (FR-22)" as UC_Notify
+  usecase "Retry Failed Notification\n(FR-23)" as UC_NotifyRetry
+  usecase "Record Audit Log Entry\n(FR-25)" as UC_Audit
+
+  ' Support & Reconciliation
+  usecase "Search Payment by Reference\n& View History (FR-20)" as UC_SearchPayment
+  usecase "Block / Unblock Account\n(FR-21)" as UC_BlockAccount
+  usecase "Request Refund\n(FR-27)" as UC_RequestRefund
+  usecase "Approve Refund\n(FR-27)" as UC_ApproveRefund
+  usecase "Generate & Review Daily\nReconciliation Report (FR-26)" as UC_Reconcile
+
+  ' Administration
+  usecase "Add, Edit & Disable\nBillers and Services (FR-6)" as UC_ManageBillers
+  usecase "Edit Fees & Limits\nWithout Redeploy (FR-24)" as UC_EditConfig
+  usecase "View Daily Totals\n(FR-28)" as UC_DailyTotals
+}
+
+' Customer Associations
+Customer --> UC_Register
+Customer --> UC_Login
+Customer --> UC_UpgradeVerif
+Customer --> UC_ViewWallet
+Customer --> UC_TopUp
+Customer --> UC_BrowseBillers
+Customer --> UC_BillInquiry
+Customer --> UC_PayBill
+Customer --> UC_RequestRefund
+
+' Agent Associations
+Agent --> UC_Login
+Agent --> UC_ViewWallet
+Agent --> UC_TopUp
+Agent --> UC_BrowseBillers
+Agent --> UC_BillInquiry
+Agent --> UC_AgentPayBill
+
+' Support Associations
+Support --> UC_Login
+Support --> UC_SearchPayment
+Support --> UC_BlockAccount
+Support --> UC_ApproveRefund
+Support --> UC_Reconcile
+
+' Admin Associations
+Admin --> UC_Login
+Admin --> UC_ManageBillers
+Admin --> UC_EditConfig
+Admin --> UC_DailyTotals
+
+' External System Associations
+TopUpGateway .> UC_TopUp : simulated card top-up
+UC_BillInquiry --> ElectroCo
+UC_BillInquiry --> AquaCo
+UC_PayBill --> ElectroCo
+UC_PayBill --> AquaCo
+UC_PayBill --> TopUpNet
+UC_AgentPayBill --> ElectroCo
+UC_AgentPayBill --> AquaCo
+UC_AgentPayBill --> TopUpNet
+TopUpNet --> UC_TopUpCallback : async status callback
+UC_NetCoBatch --> NetCo : upload batch / read results
+UC_Reconcile --> ElectroCo : settlement file
+UC_Reconcile --> AquaCo : settlement file
+UC_Reconcile --> NetCo : settlement file
+UC_Notify --> NotifProvider : SMS / Email / Push
+
+' <<include>> Relationships
+UC_BillInquiry ..> UC_CalcFee : <<include>>
+UC_PayBill ..> UC_Idempotency : <<include>>
+UC_PayBill ..> UC_FraudCheck : <<include>>
+UC_PayBill ..> UC_CalcFee : <<include>>
+UC_PayBill ..> UC_HoldFunds : <<include>>
+UC_PayBill ..> UC_SettleCharge : <<include>>
+UC_PayBill ..> UC_Notify : <<include>>
+UC_PayBill ..> UC_Audit : <<include>>
+
+UC_AgentPayBill ..> UC_Idempotency : <<include>>
+UC_AgentPayBill ..> UC_FraudCheck : <<include>>
+UC_AgentPayBill ..> UC_CalcFee : <<include>>
+UC_AgentPayBill ..> UC_HoldFunds : <<include>>
+UC_AgentPayBill ..> UC_SettleCharge : <<include>>
+UC_AgentPayBill ..> UC_Notify : <<include>>
+UC_AgentPayBill ..> UC_Audit : <<include>>
+
+UC_TopUp ..> UC_Audit : <<include>>
+UC_ApproveRefund ..> UC_IssueRefund : <<include>>
+UC_ApproveRefund ..> UC_Notify : <<include>>
+UC_ApproveRefund ..> UC_Audit : <<include>>
+UC_ManageBillers ..> UC_Audit : <<include>>
+UC_EditConfig ..> UC_Audit : <<include>>
+UC_BlockAccount ..> UC_Audit : <<include>>
+
+' <<extend>> Relationships (Exception / Async / Conditional Paths)
+UC_TimeoutRetry .> UC_PayBill : <<extend>>\n[biller timeout -> Unknown]
+UC_ReleaseHold .> UC_PayBill : <<extend>>\n[biller refuses or fails]
+UC_TopUpCallback .> UC_PayBill : <<extend>>\n[async callback received]
+UC_NotifyRetry .> UC_Notify : <<extend>>\n[delivery fails]
+UC_Reconcile .> UC_PayBill : <<extend>>\n[nightly settlement / Unknown resolution]
+UC_NetCoBatch .> UC_PayBill : <<extend>>\n[NetCo batch service]
+
+@enduml
