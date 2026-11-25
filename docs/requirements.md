@@ -339,12 +339,31 @@ See [glossary](glossary.md) for all terms.
 
 
 ---
-1. **FR-27 vs. Section 2.5 Payment Life Cycle (`Completed` -> `Refunded` vs. `Failed` -> `Refunded`):**
-   - Discrepancy: FR-27 states *"A customer can request a refund of a completed payment; support approves it"*, and `glossary.md` defines `REFUND` as *"Returns funds from a completed charge after support approves a refund request (optional, FR-27)"*. However, Section 2.5's transition table only lists `Failed` -> `Refunded` (*"Hold released to the wallet"*) and states *"Completed, Rejected and Refunded are final"*.
-   - Decision: In FR-27, I modeled support approval of a refund on a `Completed` payment creating a `REFUND` `LedgerEntry` and transitioning `Completed` -> `Refunded` (treating `Refunded` as final afterward).
-2. **Daily Limit Calculation Scope:**
-   - Discrepancy: Section 2.6 defines `5,000 EGP` basic and `30,000 EGP` verified daily limits and `5 EGP` to `10,000 EGP` single-payment limits, without stating whether the limit checks evaluate the bill amount, or the total including service fee.
-   - Decision: In FR-18, I evaluated single/daily limits against the payment amount only.
-3. **Biller Refund Protocol:** 
-    - Discrepancy: It is not stated whether the refunds are paid for by PayLink or by the biller. The most logical assumption is it would be the biller, as that is who the payment is out to. But that raises yet another discrepancy, since it is PayLink support that approves or rejects refunds.
-    - Decision: I assumed that the PayLink support acts as the first layer that handles funds still held within PayLink and to reject fraud requests. If the request is found to be legitimate (approved by support) then it is echoed to the relevant biller and handled by them.
+
+
+5. **Question:** Can a `Completed` payment become `Refunded`, given that Section 2.5 says `Completed` is final and only lists `Failed -> Refunded`?
+
+* **Where it comes from:** Section 2.5 (payment life cycle), FR-27, and `glossary.md` (`REFUND`).
+
+* **Options considered:** Keep `Completed` final and drop FR-27, or allow `Completed -> Refunded` only through a support-approved refund request.
+
+* **Decision:** Support approval of a refund on a `Completed` payment creates a `REFUND` `LedgerEntry` and moves the payment from `Completed` to `Refunded`. `Refunded` stays final afterward.
+
+* **Reason:** FR-27 and the glossary require refunds of completed payments, and `Refunded` is already a final state, so the only change to the life cycle is one extra, support-gated transition.
+
+
+---
+
+
+6. **Question:** Who pays for a refund (PayLink or the biller), and what is support's role in approving it?
+
+* **Where it comes from:** Section 2.4, FR-27, and the support role in Section 3.2.
+
+* **Options considered:** PayLink pays the refund from its own funds, or the biller pays it back since it received the payment.
+
+* **Decision:** PayLink support is the first layer. It handles funds still held within PayLink and rejects fraudulent requests. If a request is legitimate and support approves it, it is passed on to the relevant biller, which handles it.
+
+* **Reason:** The biller is the party that received the money, but only PayLink support can approve or reject a refund request.
+
+
+---
