@@ -34,7 +34,7 @@ Exactly as in the brief. Written in `UPPER_SNAKE_CASE` in code and as `Initiated
 | `SENT_TO_BILLER` | SentToBiller | No |
 | `UNKNOWN` | Unknown | No |
 | `FAILED` | Failed | No |
-| `COMPLETED` | Completed | Yes |
+| `COMPLETED` | Completed | No (only exit: support-approved refund, FR-27) |
 | `REJECTED` | Rejected | Yes |
 | `REFUNDED` | Refunded | Yes |
 
