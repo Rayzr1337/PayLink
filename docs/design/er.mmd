@@ -1,6 +1,8 @@
 erDiagram
     User ||--|| Wallet : owns
     Wallet ||--o{ LedgerEntry : has
+    %% LedgerEntry is insert-only; UNIQUE (paymentId, type) prevents double-applying a movement for one payment.
+    %% paymentId is nullable, so multiple wallet-level entries (for example TOP_UP) are allowed.
     User ||--o{ Payment : customer
     User o|--o{ Payment : agent
     Biller ||--|{ BillerService : offers
@@ -72,6 +74,7 @@ erDiagram
         string agentUserId FK "nullable"
         string billerServiceId FK
         string idempotencyKey
+        string reference UK
         string channel
         string status
         string customerInputs
@@ -90,6 +93,7 @@ erDiagram
         datetime changedAtUtc
     }
 
+    %% CHECK: exactly one of billerId or billerServiceId is set; endAtUtc is null or after startAtUtc.
     FeeRule {
         string feeRuleId PK
         string billerId FK "nullable"
