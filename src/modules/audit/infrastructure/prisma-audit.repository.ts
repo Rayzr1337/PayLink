@@ -9,16 +9,7 @@ import {
   type AuditRecord,
 } from '../domain/audit-record';
 
-type AuditLogRow = {
-  auditLogId: string;
-  actorUserId: string;
-  ledgerEntryId: string | null;
-  whenUtc: Date;
-  what: string;
-  why: string;
-  entityType: string;
-  entityId: string;
-};
+type AuditLogRow = Prisma.AuditLogGetPayload<object>;
 
 @Injectable()
 export class PrismaAuditRepository implements AuditRepository {
