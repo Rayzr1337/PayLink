@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 
+const INVALID_AMOUNT = 'Invalid money amount';
 const ROUNDING = Decimal.ROUND_HALF_UP;
 const MoneyDecimal = Decimal.clone({ rounding: ROUNDING });
 
@@ -58,11 +59,24 @@ export class Money {
   private static parse(
     value: string | number | { toString(): string },
   ): Decimal {
+    const text = Money.toDecimalString(value);
+    const parsed = Money.parseDecimal(text);
+
+    if (parsed.isNaN() || !parsed.isFinite()) {
+      throw new Error(`${INVALID_AMOUNT}: ${text}`);
+    }
+
+    return parsed;
+  }
+
+  private static toDecimalString(
+    value: string | number | { toString(): string },
+  ): string {
     let text: string;
 
     if (typeof value === 'number') {
       if (!Number.isFinite(value)) {
-        throw new Error('Invalid money amount');
+        throw new Error(INVALID_AMOUNT);
       }
       text = value.toString();
     } else if (typeof value === 'string') {
@@ -74,24 +88,21 @@ export class Money {
     ) {
       text = value.toString().trim();
     } else {
-      throw new Error('Invalid money amount');
+      throw new Error(INVALID_AMOUNT);
     }
 
     if (text.length === 0) {
-      throw new Error('Invalid money amount');
+      throw new Error(INVALID_AMOUNT);
     }
 
-    let parsed: Decimal;
+    return text;
+  }
+
+  private static parseDecimal(text: string): Decimal {
     try {
-      parsed = new MoneyDecimal(text);
+      return new MoneyDecimal(text);
     } catch {
-      throw new Error(`Invalid money amount: ${text}`);
+      throw new Error(`${INVALID_AMOUNT}: ${text}`);
     }
-
-    if (parsed.isNaN() || !parsed.isFinite()) {
-      throw new Error(`Invalid money amount: ${text}`);
-    }
-
-    return parsed;
   }
 }
