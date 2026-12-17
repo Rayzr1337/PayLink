@@ -69,9 +69,9 @@ describe('InProcessEventBus', () => {
 
   it('isolates a failing handler, logs the error, and runs the others', async () => {
     const bus = new InProcessEventBus();
-    const consoleError = jest
-      .spyOn(console, 'error')
-      .mockImplementation(() => undefined);
+    const stderrWrite = jest
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
     const secondHandler = jest.fn(async () => undefined);
 
     bus.subscribe<PaymentCompleted>('PaymentCompleted', async () => {
@@ -82,6 +82,6 @@ describe('InProcessEventBus', () => {
     await expect(bus.publish(paymentCompletedEvent())).resolves.toBeUndefined();
 
     expect(secondHandler).toHaveBeenCalledTimes(1);
-    expect(consoleError).toHaveBeenCalled();
+    expect(stderrWrite).toHaveBeenCalled();
   });
 });
