@@ -60,12 +60,12 @@ describeDb('Audit module — PostgreSQL integration', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       actorUserId: actorId,
-      what: 'VERIFY_CUSTOMER',
       why: 'Documents checked',
       entityType: 'USER',
       entityId: '22222222-2222-4222-8222-222222222222',
       ledgerEntryId: null,
     });
+    expect(rows[0].what.startsWith('VERIFY_CUSTOMER | details=')).toBe(true);
     expect(rows[0].whenUtc.toISOString()).toBe(when.toISOString());
 
     const history = await query.findByEntity(
