@@ -1,0 +1,325 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CUSTOMER
+  AGENT
+  SUPPORT
+  ADMIN
+}
+
+enum VerificationLevel {
+  BASIC
+  VERIFIED
+}
+
+enum PaymentChannel {
+  APP
+  AGENT_TERMINAL
+}
+
+enum PaymentStatus {
+  INITIATED
+  FUNDS_HELD
+  SENT_TO_BILLER
+  UNKNOWN
+  FAILED
+  COMPLETED
+  REJECTED
+  REFUNDED
+}
+
+enum LedgerEntryType {
+  TOP_UP
+  HOLD
+  HOLD_RELEASE
+  CHARGE
+  FEE_INCOME
+  COMMISSION
+  REFUND
+}
+
+enum NotificationChannel {
+  SMS
+  EMAIL
+  PUSH
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  UNDELIVERED
+}
+
+enum FeeRuleType {
+  FIXED
+  PERCENTAGE
+  TIERED
+  PROMOTION
+}
+
+model User {
+  userId            String            @id @default(uuid()) @db.Uuid
+  name              String
+  phone             String            @unique
+  email             String?
+  isBlocked         Boolean           @default(false)
+  blockedUntilUtc   DateTime?         @db.Timestamptz(6)
+  role              UserRole
+  verificationLevel VerificationLevel @default(BASIC)
+
+  wallet        Wallet?
+  payments      Payment[]      @relation("CustomerPayments")
+  agentPayments Payment[]      @relation("AgentPayments")
+  commissions   Commission[]   @relation("AgentCommissions")
+  notifications Notification[]
+  auditLogs     AuditLog[]     @relation("AuditActor")
+
+  @@index([role])
+}
+
+model Wallet {
+  walletId      String        @id @default(uuid()) @db.Uuid
+  userId        String        @unique @db.Uuid
+  user          User          @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  ledgerEntries LedgerEntry[]
+}
+
+model LedgerEntry {
+  ledgerEntryId String          @id @default(uuid()) @db.Uuid
+  walletId      String          @db.Uuid
+  paymentId     String?         @db.Uuid
+  type          LedgerEntryType
+  amount        Decimal         @db.Decimal(18, 2)
+  createdAtUtc  DateTime        @default(now()) @db.Timestamptz(6)
+
+  wallet    Wallet     @relation(fields: [walletId], references: [walletId], onDelete: Restrict)
+  payment   Payment?   @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  auditLogs AuditLog[]
+
+  // A retried operation cannot double-apply the same money movement for a payment.
+  // paymentId is nullable, so multiple wallet-level entries (e.g. TOP_UP) remain allowed.
+  @@unique([paymentId, type])
+  @@index([walletId, createdAtUtc])
+  @@index([paymentId])
+}
+
+model Biller {
+  billerId String  @id @default(uuid()) @db.Uuid
+  name     String  @unique
+  active   Boolean @default(true)
+
+  services              BillerService[]
+  feeRules              FeeRule[]
+  settlementRecords     SettlementRecord[]
+  reconciliationReports ReconciliationReport[]
+}
+
+model BillerService {
+  billerServiceId     String  @id @default(uuid()) @db.Uuid
+  billerId            String  @db.Uuid
+  name                String
+  /// JSON array of required input field names, e.g. ["meterNumber"].
+  requiredInputFields Json
+  minAmount           Decimal @db.Decimal(18, 2)
+  maxAmount           Decimal @db.Decimal(18, 2)
+  active              Boolean @default(true)
+
+  biller   Biller    @relation(fields: [billerId], references: [billerId], onDelete: Restrict)
+  payments Payment[]
+  feeRules FeeRule[]
+
+  @@unique([billerId, name])
+  @@index([billerId, active])
+}
+
+model Payment {
+  paymentId       String         @id @default(uuid()) @db.Uuid
+  userId          String         @db.Uuid
+  agentUserId     String?        @db.Uuid
+  billerServiceId String         @db.Uuid
+  idempotencyKey  String
+  reference       String         @unique
+  channel         PaymentChannel
+  status          PaymentStatus  @default(INITIATED)
+  /// JSON object of customer input values, e.g. {"meterNumber": "12345"}.
+  customerInputs  Json
+  billAmount      Decimal        @db.Decimal(18, 2)
+  serviceFee      Decimal        @db.Decimal(18, 2)
+  totalAmount     Decimal        @db.Decimal(18, 2)
+  failureReason   String?
+  createdAtUtc    DateTime       @default(now()) @db.Timestamptz(6)
+
+  customer                  User                       @relation("CustomerPayments", fields: [userId], references: [userId], onDelete: Restrict)
+  agent                     User?                      @relation("AgentPayments", fields: [agentUserId], references: [userId], onDelete: Restrict)
+  billerService             BillerService              @relation(fields: [billerServiceId], references: [billerServiceId], onDelete: Restrict)
+  ledgerEntries             LedgerEntry[]
+  statusHistory             PaymentStatusHistory[]
+  commission                Commission?
+  notifications             Notification[]
+  settlementRecords         SettlementRecord[]
+  reconciliationDifferences ReconciliationDifference[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAtUtc])
+  @@index([agentUserId, createdAtUtc])
+  @@index([billerServiceId, createdAtUtc])
+  @@index([status, createdAtUtc])
+}
+
+model PaymentStatusHistory {
+  paymentStatusHistoryId String        @id @default(uuid()) @db.Uuid
+  paymentId              String        @db.Uuid
+  status                 PaymentStatus
+  reason                 String
+  changedAtUtc           DateTime      @default(now()) @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+
+  @@index([paymentId, changedAtUtc])
+}
+
+model FeeRule {
+  feeRuleId       String      @id @default(uuid()) @db.Uuid
+  /// Exactly one of billerId or billerServiceId is set (enforced by a DB CHECK constraint).
+  billerId        String?     @db.Uuid
+  billerServiceId String?     @db.Uuid
+  type            FeeRuleType
+  /// FIXED: EGP amount. PERCENTAGE: percentage points (1.50 = 1.5%). TIERED: unused (0.00), see FeeTier.
+  value           Decimal     @db.Decimal(18, 2)
+  minFee          Decimal     @db.Decimal(18, 2)
+  startAtUtc      DateTime    @db.Timestamptz(6)
+  /// Null means the rule has no configured end (open-ended).
+  endAtUtc        DateTime?   @db.Timestamptz(6)
+
+  biller        Biller?        @relation(fields: [billerId], references: [billerId], onDelete: Restrict)
+  billerService BillerService? @relation(fields: [billerServiceId], references: [billerServiceId], onDelete: Restrict)
+  tiers         FeeTier[]
+
+  @@index([billerId, startAtUtc, endAtUtc])
+  @@index([billerServiceId, startAtUtc, endAtUtc])
+}
+
+model FeeTier {
+  feeTierId  String   @id @default(uuid()) @db.Uuid
+  feeRuleId  String   @db.Uuid
+  upToAmount Decimal? @db.Decimal(18, 2)
+  fee        Decimal  @db.Decimal(18, 2)
+
+  feeRule FeeRule @relation(fields: [feeRuleId], references: [feeRuleId], onDelete: Restrict)
+
+  @@index([feeRuleId, upToAmount])
+}
+
+model LimitConfig {
+  limitConfigId     String            @id @default(uuid()) @db.Uuid
+  verificationLevel VerificationLevel @unique
+  dailyLimit        Decimal           @db.Decimal(18, 2)
+  minSinglePayment  Decimal           @db.Decimal(18, 2)
+  maxSinglePayment  Decimal           @db.Decimal(18, 2)
+}
+
+model Commission {
+  commissionId String  @id @default(uuid()) @db.Uuid
+  paymentId    String  @unique @db.Uuid
+  agentUserId  String  @db.Uuid
+  amount       Decimal @db.Decimal(18, 2)
+
+  payment Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  agent   User    @relation("AgentCommissions", fields: [agentUserId], references: [userId], onDelete: Restrict)
+
+  @@index([agentUserId])
+}
+
+model Notification {
+  notificationId String              @id @default(uuid()) @db.Uuid
+  userId         String              @db.Uuid
+  paymentId      String              @db.Uuid
+  channel        NotificationChannel
+  status         NotificationStatus  @default(PENDING)
+  attemptCount   Int                 @default(0)
+  createdAtUtc   DateTime            @default(now()) @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  payment Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+
+  @@index([userId, createdAtUtc])
+  @@index([paymentId])
+}
+
+model AuditLog {
+  auditLogId    String   @id @default(uuid()) @db.Uuid
+  actorUserId   String   @db.Uuid
+  ledgerEntryId String?  @db.Uuid
+  whenUtc       DateTime @default(now()) @db.Timestamptz(6)
+  what          String
+  why           String
+  entityType    String
+  entityId      String
+
+  actor       User         @relation("AuditActor", fields: [actorUserId], references: [userId], onDelete: Restrict)
+  ledgerEntry LedgerEntry? @relation(fields: [ledgerEntryId], references: [ledgerEntryId], onDelete: Restrict)
+
+  @@index([actorUserId, whenUtc])
+  @@index([ledgerEntryId])
+  @@index([entityType, entityId])
+}
+
+model SettlementRecord {
+  settlementRecordId String   @id @default(uuid()) @db.Uuid
+  billerId           String   @db.Uuid
+  reportId           String   @db.Uuid
+  paymentId          String?  @db.Uuid
+  externalReference  String
+  amount             Decimal  @db.Decimal(18, 2)
+  settledAtUtc       DateTime @db.Timestamptz(6)
+
+  biller      Biller                     @relation(fields: [billerId], references: [billerId], onDelete: Restrict)
+  report      ReconciliationReport       @relation(fields: [reportId], references: [reportId], onDelete: Restrict)
+  payment     Payment?                   @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  differences ReconciliationDifference[]
+
+  @@index([billerId, settledAtUtc])
+  @@index([reportId])
+  @@index([paymentId])
+  @@index([externalReference])
+}
+
+model ReconciliationReport {
+  reportId      String   @id @default(uuid()) @db.Uuid
+  billerId      String   @db.Uuid
+  reportDateUtc DateTime @db.Timestamptz(6)
+  createdAtUtc  DateTime @default(now()) @db.Timestamptz(6)
+
+  biller      Biller                     @relation(fields: [billerId], references: [billerId], onDelete: Restrict)
+  records     SettlementRecord[]
+  differences ReconciliationDifference[]
+
+  @@index([billerId, reportDateUtc])
+}
+
+model ReconciliationDifference {
+  differenceId       String  @id @default(uuid()) @db.Uuid
+  reportId           String  @db.Uuid
+  settlementRecordId String? @db.Uuid
+  paymentId          String? @db.Uuid
+  differenceType     String
+  amount             Decimal @db.Decimal(18, 2)
+  details            String
+
+  report           ReconciliationReport @relation(fields: [reportId], references: [reportId], onDelete: Restrict)
+  settlementRecord SettlementRecord?    @relation(fields: [settlementRecordId], references: [settlementRecordId], onDelete: Restrict)
+  payment          Payment?             @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+
+  @@index([reportId])
+  @@index([settlementRecordId])
+  @@index([paymentId])
+}

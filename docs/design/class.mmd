@@ -35,6 +35,7 @@ classDiagram
     }
 
     class Payment {
+        +String reference
         +String idempotencyKey
         +User agentUserId nullable
         +PaymentChannel channel

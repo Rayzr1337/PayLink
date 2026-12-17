@@ -18,6 +18,11 @@ jobs:
 
       - run: npm ci
 
+      - name: Generate Prisma client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/paylink?schema=public
+
       - name: Lint
         run: npm run lint
 
