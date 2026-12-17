@@ -56,7 +56,7 @@ export class InMemoryWallet implements WalletPort {
       );
     }
 
-    this.entryList.push({
+    this.record({
       type: 'HOLD',
       userId: input.userId,
       paymentId: input.paymentId,
@@ -79,7 +79,7 @@ export class InMemoryWallet implements WalletPort {
       );
     }
 
-    this.entryList.push({
+    this.record({
       type: 'RELEASE_HOLD',
       userId: hold.userId,
       paymentId,
@@ -102,7 +102,7 @@ export class InMemoryWallet implements WalletPort {
       );
     }
 
-    this.entryList.push({
+    this.record({
       type: 'CHARGE',
       userId: hold.userId,
       paymentId,
@@ -111,7 +111,7 @@ export class InMemoryWallet implements WalletPort {
   }
 
   async creditFeeIncome(paymentId: string, amount: Money): Promise<void> {
-    this.entryList.push({
+    this.record({
       type: 'FEE_INCOME',
       userId: InMemoryWallet.FEE_INCOME_USER_ID,
       paymentId,
@@ -124,7 +124,7 @@ export class InMemoryWallet implements WalletPort {
     paymentId: string;
     amount: Money;
   }): Promise<void> {
-    this.entryList.push({
+    this.record({
       type: 'COMMISSION',
       userId: input.agentUserId,
       paymentId: input.paymentId,
@@ -148,7 +148,7 @@ export class InMemoryWallet implements WalletPort {
       );
     }
 
-    this.entryList.push({
+    this.record({
       type: 'REFUND',
       userId: paymentEntry.userId,
       paymentId: input.paymentId,
@@ -164,7 +164,7 @@ export class InMemoryWallet implements WalletPort {
     source: 'CARD' | 'AGENT_CASH';
     actorId: string;
   }): Promise<void> {
-    this.entryList.push({
+    this.record({
       type: 'TOP_UP',
       userId: input.userId,
       amount: input.amount,
@@ -207,6 +207,10 @@ export class InMemoryWallet implements WalletPort {
     }
 
     return { available, held };
+  }
+
+  private record(entry: WalletEntry): void {
+    this.entryList.push(entry);
   }
 
   private findPaymentEntry(
