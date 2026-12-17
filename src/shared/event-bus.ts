@@ -17,17 +17,8 @@ export class InProcessEventBus implements EventBusPort {
   private readonly handlers = new Map<string, EventHandler[]>();
 
   async publish(event: DomainEvent): Promise<void> {
-    const handlers = this.handlers.get(event.type) ?? [];
-
-    for (const handler of [...handlers]) {
-      try {
-        await handler(event);
-      } catch (error: unknown) {
-        this.logger.error(
-          `Event handler failed for ${event.type}`,
-          error instanceof Error ? error.stack : String(error),
-        );
-      }
+    for (const handler of this.snapshotHandlers(event.type)) {
+      await this.invokeHandler(handler, event);
     }
   }
 
@@ -38,5 +29,27 @@ export class InProcessEventBus implements EventBusPort {
     const handlers = this.handlers.get(type) ?? [];
     handlers.push((event) => handler(event as T));
     this.handlers.set(type, handlers);
+  }
+
+  private snapshotHandlers(type: string): EventHandler[] {
+    return [...(this.handlers.get(type) ?? [])];
+  }
+
+  private async invokeHandler(
+    handler: EventHandler,
+    event: DomainEvent,
+  ): Promise<void> {
+    try {
+      await handler(event);
+    } catch (error: unknown) {
+      this.logHandlerError(event.type, error);
+    }
+  }
+
+  private logHandlerError(type: string, error: unknown): void {
+    this.logger.error(
+      `Event handler failed for ${type}`,
+      error instanceof Error ? error.stack : String(error),
+    );
   }
 }
