@@ -15,16 +15,37 @@ services:
       timeout: 3s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-paylink}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   app:
     build: .
     environment:
       PORT: 3000
+      EVENT_BUS_DRIVER: ${EVENT_BUS_DRIVER:-in-process}
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink}@db:5432/${POSTGRES_DB:-paylink}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink}@rabbitmq:5672
     ports:
       - "3000:3000"
     depends_on:
       db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  rabbitdata:

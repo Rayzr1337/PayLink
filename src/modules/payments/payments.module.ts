@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { CLOCK_PORT, EVENT_BUS_PORT } from '../../shared/ports';
-import { InProcessEventBus } from '../../shared/event-bus';
+import { createEventBus } from '../../shared/event-bus.factory';
 import { SystemClock } from '../../shared/clock';
 import { AccountsWalletModule } from '../accounts-wallet/accounts-wallet.module';
 import { AuditModule } from '../audit/audit.module';
@@ -29,7 +29,14 @@ import { PaymentsController } from './api/payments.controller';
   providers: [
     PaymentService,
     { provide: CLOCK_PORT, useClass: SystemClock },
-    { provide: EVENT_BUS_PORT, useClass: InProcessEventBus },
+    {
+      provide: EVENT_BUS_PORT,
+      useFactory: () =>
+        createEventBus({
+          driver: process.env.EVENT_BUS_DRIVER,
+          rabbitMqUrl: process.env.RABBITMQ_URL,
+        }),
+    },
     { provide: PAYMENT_REPOSITORY, useClass: PrismaPaymentRepository },
     { provide: PAYMENT_QUERY_PORT, useClass: PrismaPaymentQuery },
     { provide: PAYMENT_RESULT_PORT, useExisting: PaymentService },
