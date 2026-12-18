@@ -24,13 +24,17 @@ export class AuditQueryService implements AuditQueryPort {
       input.entityType,
       input.entityId,
     );
-    return records.map((record) => this.toView(record));
+    return this.toViews(records);
   }
 
   async findByLedgerEntry(
     ledgerEntryId: string,
   ): Promise<AuditEntryView[]> {
     const records = await this.repository.findByLedgerEntry(ledgerEntryId);
+    return this.toViews(records);
+  }
+
+  private toViews(records: StoredAuditRecord[]): AuditEntryView[] {
     return records.map((record) => this.toView(record));
   }
 
