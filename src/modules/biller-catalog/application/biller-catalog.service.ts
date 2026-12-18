@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { NotFoundError } from '../../../shared/errors';
 import type { Money } from '../../../shared/money';
 import type { CatalogPort } from '../../../shared/ports';
+import { billerCodeFromName } from './biller-code';
 import {
   BILLER_CATALOG_REPOSITORY,
   type BillerCatalogRepository,
@@ -34,18 +36,47 @@ export class BillerCatalogService implements CatalogPort {
   ) {}
 
   async getService(serviceId: string): Promise<CatalogServiceView> {
-    void serviceId;
-    throw new Error('not implemented');
+    const found = await this.repository.findServiceById(serviceId);
+    if (!found) {
+      throw new NotFoundError(`Catalog service not found: ${serviceId}`);
+    }
+
+    return {
+      serviceId: found.service.billerServiceId,
+      billerCode: billerCodeFromName(found.biller.name),
+      requiredFields: [...found.service.requiredFields],
+      minAmount: found.service.minAmount,
+      maxAmount: found.service.maxAmount,
+      active: found.biller.active && found.service.active,
+    };
   }
 
   async listBillers(): Promise<BillerListItem[]> {
-    throw new Error('not implemented');
+    const billers = await this.repository.findAllBillers();
+    return billers.map((biller) => ({
+      id: biller.billerId,
+      name: biller.name,
+      code: billerCodeFromName(biller.name),
+      active: biller.active,
+    }));
   }
 
   async listServicesByBiller(
     billerId: string,
   ): Promise<BillerServiceListItem[]> {
-    void billerId;
-    throw new Error('not implemented');
+    const biller = await this.repository.findBillerById(billerId);
+    if (!biller) {
+      throw new NotFoundError(`Biller not found: ${billerId}`);
+    }
+
+    const services = await this.repository.findServicesByBillerId(billerId);
+    return services.map((service) => ({
+      id: service.billerServiceId,
+      name: service.name,
+      requiredFields: [...service.requiredFields],
+      minAmount: service.minAmount,
+      maxAmount: service.maxAmount,
+      active: biller.active && service.active,
+    }));
   }
 }

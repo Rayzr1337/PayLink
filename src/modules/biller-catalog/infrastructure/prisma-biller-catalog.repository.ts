@@ -6,32 +6,48 @@ import type {
   BillerServiceEntity,
   BillerServiceWithBiller,
 } from '../application/biller-catalog.repository';
+import {
+  mapPrismaBillerServiceToEntity,
+  mapPrismaBillerToEntity,
+} from './prisma-biller-catalog.mapper';
 
 @Injectable()
 export class PrismaBillerCatalogRepository implements BillerCatalogRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async findAllBillers(): Promise<BillerEntity[]> {
-    void this.prisma;
-    throw new Error('not implemented');
+    const rows = await this.prisma.biller.findMany();
+    return rows.map(mapPrismaBillerToEntity);
   }
 
-  async findBillerById(_billerId: string): Promise<BillerEntity | null> {
-    void this.prisma;
-    throw new Error('not implemented');
+  async findBillerById(billerId: string): Promise<BillerEntity | null> {
+    const row = await this.prisma.biller.findUnique({ where: { billerId } });
+    return row ? mapPrismaBillerToEntity(row) : null;
   }
 
   async findServicesByBillerId(
-    _billerId: string,
+    billerId: string,
   ): Promise<BillerServiceEntity[]> {
-    void this.prisma;
-    throw new Error('not implemented');
+    const rows = await this.prisma.billerService.findMany({
+      where: { billerId },
+    });
+    return rows.map(mapPrismaBillerServiceToEntity);
   }
 
   async findServiceById(
-    _serviceId: string,
+    serviceId: string,
   ): Promise<BillerServiceWithBiller | null> {
-    void this.prisma;
-    throw new Error('not implemented');
+    const row = await this.prisma.billerService.findUnique({
+      where: { billerServiceId: serviceId },
+      include: { biller: true },
+    });
+    if (!row) {
+      return null;
+    }
+
+    return {
+      service: mapPrismaBillerServiceToEntity(row),
+      biller: mapPrismaBillerToEntity(row.biller),
+    };
   }
 }
