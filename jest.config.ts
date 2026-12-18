@@ -14,6 +14,8 @@ const config: Config = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: '.',
   testRegex: '.*\\.spec\\.ts$',
+  testPathIgnorePatterns: ['/node_modules/', '/mock-billers/', '/dist/'],
+  coveragePathIgnorePatterns: ['/node_modules/', '/mock-billers/', '/dist/'],
   transform: {
     '^.+\\.(t|j)s$': 'ts-jest',
   },
