@@ -19,6 +19,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
   let otherCustomer: TestUser;
   let agent: TestUser;
   let support: TestUser;
+  let idempotencySequence = 0;
 
   beforeAll(async () => {
     process.env.DATABASE_URL = testDatabaseUrl;
@@ -31,6 +32,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
   });
 
   beforeEach(async () => {
+    idempotencySequence = 0;
     await resetDatabase(prisma);
     customer = await createUserWithWallet(prisma, {
       name: 'Wallet Customer',
@@ -52,10 +54,16 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     return { 'x-user-id': user.userId };
   }
 
-  function cardTopUp(amount: string, user = customer) {
+  function nextKey(): string {
+    idempotencySequence += 1;
+    return `idem-${idempotencySequence}`;
+  }
+
+  function cardTopUp(amount: string, user = customer, key = nextKey()) {
     return request(app.getHttpServer())
       .post('/wallet/top-up')
       .set(as(user))
+      .set('Idempotency-Key', key)
       .send({ amount });
   }
 
@@ -106,17 +114,22 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     expect(entries[0].amount.toString()).toBe('75.5');
 
     const audits = await prisma.auditLog.findMany({
-      where: { entityType: 'WALLET', entityId: customer.walletId },
+      where: { entityType: 'Wallet', entityId: customer.walletId },
     });
     expect(audits).toHaveLength(1);
     expect(audits[0].actorUserId).toBe(customer.userId);
-    expect(audits[0].what.startsWith('TOP_UP_WALLET')).toBe(true);
+    expect(audits[0].what).toBe('TOP_UP_WALLET');
+    expect(audits[0].details).toEqual({
+      ledgerEntryId: entries[0].ledgerEntryId,
+      idempotencyKey: 'idem-1',
+    });
   });
 
   it('creates no ledger entry or audit when the simulated card is declined', async () => {
     const response = await request(app.getHttpServer())
       .post('/wallet/top-up')
       .set(as(customer))
+      .set('Idempotency-Key', nextKey())
       .send({ amount: '40.00', simulateDecline: true })
       .expect(402);
 
@@ -140,6 +153,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
       await request(app.getHttpServer())
         .post('/wallet/top-up')
         .set(as(customer))
+        .set('Idempotency-Key', nextKey())
         .send({ amount })
         .expect(400);
 
@@ -152,11 +166,13 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     await request(app.getHttpServer())
       .post('/wallet/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ amount: '20.00' })
       .expect(403);
     await request(app.getHttpServer())
       .post('/wallet/top-up')
       .set(as(customer))
+      .set('Idempotency-Key', nextKey())
       .send({ amount: '20.00', userId: otherCustomer.userId })
       .expect(200);
 
@@ -173,6 +189,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     const response = await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: customer.userId, amount: '120.00' })
       .expect(200);
 
@@ -190,7 +207,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     expect(entries[0].amount.toString()).toBe('120');
 
     const audits = await prisma.auditLog.findMany({
-      where: { entityType: 'WALLET', entityId: customer.walletId },
+      where: { entityType: 'Wallet', entityId: customer.walletId },
     });
     expect(audits).toHaveLength(1);
     expect(audits[0].actorUserId).toBe(agent.userId);
@@ -200,6 +217,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ userId: customer.userId, amount: '5.00' })
       .expect(200);
   });
@@ -208,26 +226,31 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(customer))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: otherCustomer.userId, amount: '5.00' })
       .expect(403);
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(support))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: customer.userId, amount: '5.00' })
       .expect(403);
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: agent.userId, amount: '5.00' })
       .expect(403);
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: 'not-a-uuid', amount: '5.00' })
       .expect(400);
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({
         customerId: '99999999-9999-4999-8999-999999999999',
         amount: '5.00',
@@ -236,11 +259,95 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     await request(app.getHttpServer())
       .post('/agents/top-up')
       .set(as(agent))
+      .set('Idempotency-Key', nextKey())
       .send({ customerId: customer.userId, amount: '0' })
       .expect(400);
 
     expect(await prisma.ledgerEntry.count()).toBe(0);
     expect(await prisma.auditLog.count()).toBe(0);
+  });
+
+  it('requires an Idempotency-Key header for top-up endpoints', async () => {
+    await request(app.getHttpServer())
+      .post('/wallet/top-up')
+      .set(as(customer))
+      .send({ amount: '10.00' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/agents/top-up')
+      .set(as(agent))
+      .send({ customerId: customer.userId, amount: '10.00' })
+      .expect(400);
+
+    expect(await prisma.ledgerEntry.count()).toBe(0);
+    expect(await prisma.auditLog.count()).toBe(0);
+  });
+
+  it('treats a repeated card top-up key and amount as a no-op', async () => {
+    const first = await cardTopUp('25.00', customer, 'repeat-key').expect(200);
+    const second = await cardTopUp('25.00', customer, 'repeat-key').expect(200);
+
+    expect(second.body).toEqual(first.body);
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { walletId: customer.walletId },
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].idempotencyKey).toBe('repeat-key');
+    const audits = await prisma.auditLog.findMany({
+      where: { entityType: 'Wallet', entityId: customer.walletId },
+    });
+    expect(audits).toHaveLength(1);
+  });
+
+  it('returns 409 when a top-up key is reused with a different amount', async () => {
+    await cardTopUp('25.00', customer, 'conflict-key').expect(200);
+
+    const response = await cardTopUp('30.00', customer, 'conflict-key').expect(
+      409,
+    );
+
+    expect(response.body.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(await prisma.ledgerEntry.count()).toBe(1);
+    expect(await prisma.auditLog.count()).toBe(1);
+  });
+
+  it('scopes agent top-up idempotency keys to the target customer wallet', async () => {
+    await request(app.getHttpServer())
+      .post('/agents/top-up')
+      .set(as(agent))
+      .set('Idempotency-Key', 'agent-shared')
+      .send({ customerId: customer.userId, amount: '10.00' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/agents/top-up')
+      .set(as(agent))
+      .set('Idempotency-Key', 'agent-shared')
+      .send({ customerId: otherCustomer.userId, amount: '20.00' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/agents/top-up')
+      .set(as(agent))
+      .set('Idempotency-Key', 'agent-shared')
+      .send({ customerId: customer.userId, amount: '10.00' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/agents/top-up')
+      .set(as(agent))
+      .set('Idempotency-Key', 'agent-shared')
+      .send({ customerId: customer.userId, amount: '11.00' })
+      .expect(409);
+
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { walletId: customer.walletId },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { walletId: otherCustomer.walletId },
+      }),
+    ).toBe(1);
+    expect(await prisma.auditLog.count()).toBe(2);
   });
 
   it('lists only the authenticated customer wallet transactions with pagination', async () => {

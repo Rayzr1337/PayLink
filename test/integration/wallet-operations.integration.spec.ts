@@ -1,5 +1,9 @@
 import type { AuditPort } from '../../src/shared/ports';
-import { ForbiddenError, InsufficientFundsError } from '../../src/shared/errors';
+import {
+  ForbiddenError,
+  IdempotencyConflictError,
+  InsufficientFundsError,
+} from '../../src/shared/errors';
 import { Money } from '../../src/shared/money';
 import { FixedClock } from '../../src/shared/testing/fixed-clock';
 import { AuditQueryService } from '../../src/modules/audit/application/audit-query.service';
@@ -27,17 +31,21 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
   let wallet: WalletService;
   let auditQuery: AuditQueryService;
   let customer: TestUser;
+  let otherCustomer: TestUser;
   let agent: TestUser;
   let support: TestUser;
   let system: TestUser;
+  let topUpSequence = 0;
 
   beforeEach(async () => {
     prisma = createTestPrisma();
     await prisma.$connect();
     await resetDatabase(prisma);
+    topUpSequence = 0;
 
     system = await createSystemUser(prisma);
     customer = await createUserWithWallet(prisma, { name: 'Customer' });
+    otherCustomer = await createUserWithWallet(prisma, { name: 'Other Customer' });
     agent = await createUserWithWallet(prisma, { role: 'AGENT' });
     support = await createUserWithWallet(prisma, { role: 'SUPPORT' });
 
@@ -54,12 +62,20 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
     await prisma.$disconnect();
   });
 
-  async function topUpCustomer(amount: string): Promise<void> {
+  async function topUpCustomer(
+    amount: string,
+    idempotencyKey?: string,
+    userId = customer.userId,
+    actorId = userId,
+    source: 'CARD' | 'AGENT_CASH' = 'CARD',
+  ): Promise<void> {
+    topUpSequence += 1;
     await wallet.topUp({
-      userId: customer.userId,
+      userId,
       amount: Money.of(amount),
-      source: 'CARD',
-      actorId: customer.userId,
+      source,
+      actorId,
+      idempotencyKey: idempotencyKey ?? `topup-${topUpSequence}`,
     });
   }
 
@@ -157,13 +173,20 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
     expect(entries[0].type).toBe('HOLD');
     expect(entries[0].amount.toString()).toBe('30');
 
-    const audits = await auditQuery.findByPayment(paymentId);
+    const audits = await auditQuery.findByEntity({
+      entityType: 'Payment',
+      entityId: paymentId,
+    });
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({
-      actorUserId: customer.userId,
-      what: 'HOLD_FUNDS',
-      entityType: 'PAYMENT',
+      actor: customer.userId,
+      action: 'HOLD_FUNDS',
+      entityType: 'Payment',
       entityId: paymentId,
+      details: {
+        ledgerEntryId: entries[0].ledgerEntryId,
+        ledgerType: 'HOLD',
+      },
     });
   });
 
@@ -290,12 +313,20 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
       where: { paymentId, type: 'REFUND' },
     });
     expect(entries).toHaveLength(1);
-    const audits = await auditQuery.findByPayment(paymentId);
-    const refundAudit = audits.find((entry) => entry.what === 'REFUND_PAYMENT');
+    const audits = await auditQuery.findByEntity({
+      entityType: 'Payment',
+      entityId: paymentId,
+    });
+    const refundAudit = audits.find(
+      (entry) => entry.action === 'REFUND_PAYMENT',
+    );
     expect(refundAudit).toMatchObject({
-      actorUserId: support.userId,
-      why: 'Customer dispute',
-      details: expect.objectContaining({ approvedBy: support.userId }),
+      actor: support.userId,
+      reason: 'Customer dispute',
+      details: {
+        ledgerEntryId: entries[0].ledgerEntryId,
+        ledgerType: 'REFUND',
+      },
     });
   });
 
@@ -305,12 +336,14 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
       amount: Money.of('50.00'),
       source: 'CARD',
       actorId: customer.userId,
+      idempotencyKey: 'card-topup-1',
     });
     await wallet.topUp({
       userId: customer.userId,
       amount: Money.of('25.00'),
       source: 'AGENT_CASH',
       actorId: agent.userId,
+      idempotencyKey: 'cash-topup-1',
     });
 
     const balances = await wallet.getBalances(customer.userId);
@@ -321,10 +354,22 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
     });
     expect(entries).toHaveLength(2);
     const audits = await prisma.auditLog.findMany({
-      where: { entityType: 'WALLET', entityId: customer.walletId },
+      where: { entityType: 'Wallet', entityId: customer.walletId },
       orderBy: { whenUtc: 'asc' },
     });
     expect(audits).toHaveLength(2);
+    const auditViews = await auditQuery.findByEntity({
+      entityType: 'Wallet',
+      entityId: customer.walletId,
+    });
+    expect(auditViews[0].details).toEqual({
+      ledgerEntryId: entries[0].ledgerEntryId,
+      idempotencyKey: 'card-topup-1',
+    });
+    expect(auditViews[1].details).toEqual({
+      ledgerEntryId: entries[1].ledgerEntryId,
+      idempotencyKey: 'cash-topup-1',
+    });
   });
 
   it('enforces actor permissions for top-ups and refunds', async () => {
@@ -334,6 +379,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('10.00'),
         source: 'CARD',
         actorId: agent.userId,
+        idempotencyKey: 'perm-1',
       }),
     ).rejects.toBeInstanceOf(ForbiddenError);
     await expect(
@@ -342,6 +388,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('10.00'),
         source: 'AGENT_CASH',
         actorId: support.userId,
+        idempotencyKey: 'perm-2',
       }),
     ).rejects.toBeInstanceOf(ForbiddenError);
     await expect(
@@ -350,6 +397,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('10.00'),
         source: 'AGENT_CASH',
         actorId: agent.userId,
+        idempotencyKey: 'perm-3',
       }),
     ).rejects.toBeInstanceOf(ForbiddenError);
 
@@ -376,6 +424,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('0.00'),
         source: 'CARD',
         actorId: customer.userId,
+        idempotencyKey: 'invalid-1',
       }),
     ).rejects.toMatchObject({ code: 'INVALID_AMOUNT' });
     await expect(
@@ -384,6 +433,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('-5.00'),
         source: 'CARD',
         actorId: customer.userId,
+        idempotencyKey: 'invalid-2',
       }),
     ).rejects.toMatchObject({ code: 'INVALID_AMOUNT' });
 
@@ -421,6 +471,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
         amount: Money.of('50.00'),
         source: 'CARD',
         actorId: customer.userId,
+        idempotencyKey: 'rollback-1',
       }),
     ).rejects.toThrow('audit write failed');
 
@@ -441,26 +492,30 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
       amount: '80.00',
     });
 
-    const results = await Promise.allSettled([
-      wallet.hold({
-        userId: customer.userId,
-        paymentId: paymentA,
-        amount: Money.of('80.00'),
-      }),
-      wallet.hold({
-        userId: customer.userId,
-        paymentId: paymentB,
-        amount: Money.of('80.00'),
-      }),
+    const results = await Promise.all([
+      wallet
+        .hold({
+          userId: customer.userId,
+          paymentId: paymentA,
+          amount: Money.of('80.00'),
+        })
+        .then(() => ({ fulfilled: true as const, error: undefined }))
+        .catch((error: unknown) => ({ fulfilled: false as const, error })),
+      wallet
+        .hold({
+          userId: customer.userId,
+          paymentId: paymentB,
+          amount: Money.of('80.00'),
+        })
+        .then(() => ({ fulfilled: true as const, error: undefined }))
+        .catch((error: unknown) => ({ fulfilled: false as const, error })),
     ]);
 
-    const fulfilled = results.filter((result) => result.status === 'fulfilled');
-    const rejected = results.filter((result) => result.status === 'rejected');
+    const fulfilled = results.filter((result) => result.fulfilled);
+    const rejected = results.filter((result) => !result.fulfilled);
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
-    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
-      InsufficientFundsError,
-    );
+    expect(rejected[0].error).toBeInstanceOf(InsufficientFundsError);
 
     const balances = await wallet.getBalances(customer.userId);
     expect(balances.available.toString()).toBe('20.00');
@@ -469,7 +524,118 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
 
     const holds = await prisma.ledgerEntry.findMany({ where: { type: 'HOLD' } });
     expect(holds).toHaveLength(1);
-    const audits = await prisma.auditLog.findMany({ where: { entityType: 'PAYMENT' } });
+    const audits = await prisma.auditLog.findMany({
+      where: { entityType: 'Payment' },
+    });
     expect(audits).toHaveLength(1);
+  });
+
+  it('returns the original result for a sequential top-up with the same key and amount', async () => {
+    await topUpCustomer('40.00', 'sequential-key');
+    await topUpCustomer('40.00', 'sequential-key');
+
+    const balances = await wallet.getBalances(customer.userId);
+    expect(balances.available.toString()).toBe('40.00');
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { walletId: customer.walletId },
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].idempotencyKey).toBe('sequential-key');
+    const audits = await prisma.auditLog.findMany({
+      where: { entityType: 'Wallet', entityId: customer.walletId },
+    });
+    expect(audits).toHaveLength(1);
+    expect(audits[0].details).toEqual({
+      ledgerEntryId: entries[0].ledgerEntryId,
+      idempotencyKey: 'sequential-key',
+    });
+  });
+
+  it('rejects a top-up reusing a key with a different amount', async () => {
+    await topUpCustomer('40.00', 'conflict-key');
+
+    await expect(topUpCustomer('41.00', 'conflict-key')).rejects.toBeInstanceOf(
+      IdempotencyConflictError,
+    );
+
+    const balances = await wallet.getBalances(customer.userId);
+    expect(balances.available.toString()).toBe('40.00');
+    expect(await prisma.ledgerEntry.count()).toBe(1);
+    expect(await prisma.auditLog.count()).toBe(1);
+  });
+
+  it('creates one ledger entry and one audit row for concurrent top-ups with the same key', async () => {
+    const results = await Promise.all([
+      topUpCustomer('60.00', 'concurrent-key'),
+      topUpCustomer('60.00', 'concurrent-key'),
+    ]);
+
+    expect(results).toHaveLength(2);
+    const balances = await wallet.getBalances(customer.userId);
+    expect(balances.available.toString()).toBe('60.00');
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { walletId: customer.walletId, idempotencyKey: 'concurrent-key' },
+    });
+    expect(entries).toHaveLength(1);
+    const audits = await prisma.auditLog.findMany({
+      where: { entityType: 'Wallet', entityId: customer.walletId },
+    });
+    expect(audits).toHaveLength(1);
+    expect(audits[0].details).toEqual({
+      ledgerEntryId: entries[0].ledgerEntryId,
+      idempotencyKey: 'concurrent-key',
+    });
+  });
+
+  it('allows two wallets to reuse the same top-up key without conflict', async () => {
+    await topUpCustomer('15.00', 'shared-key');
+    await topUpCustomer(
+      '25.00',
+      'shared-key',
+      otherCustomer.userId,
+      otherCustomer.userId,
+    );
+
+    expect(
+      (await wallet.getBalances(customer.userId)).available.toString(),
+    ).toBe('15.00');
+    expect(
+      (await wallet.getBalances(otherCustomer.userId)).available.toString(),
+    ).toBe('25.00');
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { idempotencyKey: 'shared-key' },
+    });
+    expect(entries).toHaveLength(2);
+    expect(new Set(entries.map((entry) => entry.walletId)).size).toBe(2);
+    expect(await prisma.auditLog.count()).toBe(2);
+  });
+
+  it('leaves null idempotency keys unaffected for non-top-up entries', async () => {
+    await topUpCustomer('100.00');
+    const paymentA = await createPaymentFixture(prisma, {
+      userId: customer.userId,
+      amount: '10.00',
+    });
+    const paymentB = await createPaymentFixture(prisma, {
+      userId: customer.userId,
+      amount: '20.00',
+    });
+    await wallet.hold({
+      userId: customer.userId,
+      paymentId: paymentA,
+      amount: Money.of('10.00'),
+    });
+    await wallet.hold({
+      userId: customer.userId,
+      paymentId: paymentB,
+      amount: Money.of('20.00'),
+    });
+
+    const nullKeyEntries = await prisma.ledgerEntry.findMany({
+      where: { idempotencyKey: null },
+    });
+    expect(nullKeyEntries).toHaveLength(2);
+    expect(nullKeyEntries.every((entry) => entry.type === 'HOLD')).toBe(true);
+    expect(await prisma.ledgerEntry.count()).toBe(3);
   });
 });
