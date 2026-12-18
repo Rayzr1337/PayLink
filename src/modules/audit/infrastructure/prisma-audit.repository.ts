@@ -3,11 +3,7 @@ import type { Prisma } from '../../../../generated/prisma/client';
 import { currentTransaction } from '../../../prisma/transaction-context';
 import { PrismaService } from '../../../prisma/prisma.service';
 import type { AuditRepository } from '../application/ports/audit-repository.port';
-import {
-  decodeAuditWhat,
-  encodeAuditWhat,
-  type AuditRecord,
-} from '../domain/audit-record';
+import type { AuditRecord } from '../domain/audit-record';
 
 type AuditLogRow = Prisma.AuditLogGetPayload<object>;
 
@@ -22,8 +18,11 @@ export class PrismaAuditRepository implements AuditRepository {
         actorUserId: record.actorUserId,
         ledgerEntryId: record.ledgerEntryId,
         whenUtc: record.whenUtc,
-        what: encodeAuditWhat(record.what, record.details),
+        what: record.what,
         why: record.why,
+        ...(record.details !== undefined
+          ? { details: record.details as Prisma.InputJsonValue }
+          : {}),
         entityType: record.entityType,
         entityId: record.entityId,
       },
@@ -58,18 +57,27 @@ export class PrismaAuditRepository implements AuditRepository {
   }
 
   private toRecord(row: AuditLogRow): AuditRecord {
-    const decoded = decodeAuditWhat(row.what);
+    const details = this.toDetails(row.details);
 
     return {
       auditLogId: row.auditLogId,
       actorUserId: row.actorUserId,
       ledgerEntryId: row.ledgerEntryId,
       whenUtc: new Date(row.whenUtc.getTime()),
-      what: decoded.action,
+      what: row.what,
       why: row.why,
       entityType: row.entityType,
       entityId: row.entityId,
-      details: decoded.details,
+      ...(details !== undefined ? { details } : {}),
     };
+  }
+
+  private toDetails(
+    value: Prisma.JsonValue | null,
+  ): Record<string, unknown> | undefined {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return undefined;
+    }
+    return { ...(value as Record<string, unknown>) };
   }
 }
