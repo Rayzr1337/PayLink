@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Headers,
   HttpCode,
   Post,
   UseGuards,
@@ -9,7 +10,10 @@ import type { UserRecord } from '../application/ports/user-repository.port';
 import { WalletService } from '../application/wallet.service';
 import { InvalidInputError } from '../domain/errors/invalid-input.error';
 import { assertValidUserId } from '../domain/user/user-validation';
-import { parseAmountInput } from '../domain/wallet/wallet-rules';
+import {
+  assertValidIdempotencyKey,
+  parseAmountInput,
+} from '../domain/wallet/wallet-rules';
 import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser } from './auth/current-user.decorator';
 import { RolesGuard } from './auth/roles.guard';
@@ -26,8 +30,10 @@ export class AgentTopUpController {
   @HttpCode(200)
   async topUp(
     @CurrentUser() agent: UserRecord,
+    @Headers('idempotency-key') idempotencyKeyHeader: string | undefined,
     @Body() body: unknown,
   ) {
+    const idempotencyKey = assertValidIdempotencyKey(idempotencyKeyHeader);
     const data = asRecord(body);
     const targetValue = data.customerId ?? data.userId;
     if (typeof targetValue !== 'string') {
@@ -41,6 +47,7 @@ export class AgentTopUpController {
       amount,
       source: 'AGENT_CASH',
       actorId: agent.userId,
+      idempotencyKey,
     });
 
     const balances = await this.wallet.getBalances(targetValue);

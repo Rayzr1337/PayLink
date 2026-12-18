@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Post,
   Query,
@@ -10,7 +11,10 @@ import {
 import type { UserRecord } from '../application/ports/user-repository.port';
 import { WalletService } from '../application/wallet.service';
 import { PaymentDeclinedError } from '../domain/errors/payment-declined.error';
-import { parseAmountInput } from '../domain/wallet/wallet-rules';
+import {
+  assertValidIdempotencyKey,
+  parseAmountInput,
+} from '../domain/wallet/wallet-rules';
 import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser } from './auth/current-user.decorator';
 import { parsePagination } from './pagination';
@@ -56,8 +60,10 @@ export class WalletController {
   @HttpCode(200)
   async topUp(
     @CurrentUser() user: UserRecord,
+    @Headers('idempotency-key') idempotencyKeyHeader: string | undefined,
     @Body() body: unknown,
   ) {
+    const idempotencyKey = assertValidIdempotencyKey(idempotencyKeyHeader);
     const data = asRecord(body);
     const amount = parseAmountInput(data.amount);
     if (data.simulateDecline === true) {
@@ -69,6 +75,7 @@ export class WalletController {
       amount,
       source: 'CARD',
       actorId: user.userId,
+      idempotencyKey,
     });
     return this.balancesResponse(user.userId);
   }

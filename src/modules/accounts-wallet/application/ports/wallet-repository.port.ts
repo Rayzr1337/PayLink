@@ -9,9 +9,16 @@ export interface LedgerEntryRecord {
   ledgerEntryId: string;
   walletId: string;
   paymentId: string | null;
+  idempotencyKey: string | null;
   type: LedgerEntryType;
   amount: string;
   createdAtUtc: Date;
+}
+
+export class DuplicateTopUpKeyError extends Error {
+  constructor() {
+    super('Top-up idempotency key already exists');
+  }
 }
 
 export interface WalletRepository {
@@ -28,11 +35,16 @@ export interface WalletRepository {
     paymentId: string,
     type: LedgerEntryType,
   ): Promise<LedgerEntryRecord | null>;
+  findTopUpByIdempotencyKey(
+    walletId: string,
+    idempotencyKey: string,
+  ): Promise<LedgerEntryRecord | null>;
   appendLedgerEntry(input: {
     walletId: string;
     paymentId?: string | null;
     type: LedgerEntryType;
     amount: string;
+    idempotencyKey?: string | null;
   }): Promise<LedgerEntryRecord>;
 }
 

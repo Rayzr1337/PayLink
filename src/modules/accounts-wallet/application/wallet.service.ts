@@ -13,10 +13,12 @@ import {
   assertNonNegativeAmount,
   assertPositiveAmount,
   assertSufficientAvailable,
+  assertValidIdempotencyKey,
 } from '../domain/wallet/wallet-rules';
 import { TRANSACTION_RUNNER, type TransactionRunner } from './ports/transaction-runner.port';
 import { USER_REPOSITORY, type UserRepository } from './ports/user-repository.port';
 import {
+  DuplicateTopUpKeyError,
   WALLET_REPOSITORY,
   type WalletRepository,
 } from './ports/wallet-repository.port';
@@ -86,13 +88,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: wallet.userId,
         action: 'HOLD_FUNDS',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: input.paymentId,
         reason: 'Funds held for payment',
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount: input.amount.toString(),
+          ledgerType: 'HOLD',
         },
       });
     });
@@ -142,13 +143,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: wallet.userId,
         action: 'RELEASE_HOLD',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: paymentId,
         reason: 'Held funds released back to available balance',
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount,
+          ledgerType: 'HOLD_RELEASE',
         },
       });
     });
@@ -198,13 +198,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: wallet.userId,
         action: 'CHARGE_PAYMENT',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: paymentId,
         reason: 'Held funds charged for completed payment',
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount,
+          ledgerType: 'CHARGE',
         },
       });
     });
@@ -248,13 +247,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: systemUser.userId,
         action: 'CREDIT_FEE_INCOME',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: paymentId,
         reason: 'Service fee income credited to system wallet',
         details: {
-          walletId: systemWallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount: amount.toString(),
+          ledgerType: 'FEE_INCOME',
         },
       });
     });
@@ -307,13 +305,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: input.agentUserId,
         action: 'CREDIT_COMMISSION',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: input.paymentId,
         reason: 'Agent commission credited',
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount: input.amount.toString(),
+          ledgerType: 'COMMISSION',
         },
       });
     });
@@ -384,14 +381,12 @@ export class WalletService implements WalletPort {
       await this.audit.record({
         actor: input.approvedBy,
         action: 'REFUND_PAYMENT',
-        entityType: 'PAYMENT',
+        entityType: 'Payment',
         entityId: input.paymentId,
         reason,
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount: input.amount.toString(),
-          approvedBy: input.approvedBy,
+          ledgerType: 'REFUND',
         },
       });
     });
@@ -402,6 +397,7 @@ export class WalletService implements WalletPort {
     amount: Money;
     source: 'CARD' | 'AGENT_CASH';
     actorId: string;
+    idempotencyKey: string;
   }): Promise<void> {
     assertPositiveAmount(input.amount);
     if (input.source !== 'CARD' && input.source !== 'AGENT_CASH') {
@@ -410,7 +406,30 @@ export class WalletService implements WalletPort {
         'Top-up source must be CARD or AGENT_CASH',
       );
     }
+    const idempotencyKey = assertValidIdempotencyKey(input.idempotencyKey);
 
+    let retried = false;
+    while (true) {
+      try {
+        await this.performTopUp({ ...input, idempotencyKey });
+        return;
+      } catch (error: unknown) {
+        if (error instanceof DuplicateTopUpKeyError && !retried) {
+          retried = true;
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  private async performTopUp(input: {
+    userId: string;
+    amount: Money;
+    source: 'CARD' | 'AGENT_CASH';
+    actorId: string;
+    idempotencyKey: string;
+  }): Promise<void> {
     await this.transactions.run(async () => {
       const target = await this.users.findById(input.userId);
       if (!target) {
@@ -440,28 +459,39 @@ export class WalletService implements WalletPort {
         throw new NotFoundError(`Wallet not found for user ${target.userId}`);
       }
 
+      const existing = await this.wallets.findTopUpByIdempotencyKey(
+        wallet.walletId,
+        input.idempotencyKey,
+      );
+      if (existing) {
+        if (!Money.of(existing.amount).equals(input.amount)) {
+          throw new IdempotencyConflictError(
+            `Top-up key ${input.idempotencyKey} was already used with a different amount`,
+          );
+        }
+        return;
+      }
+
       const entry = await this.wallets.appendLedgerEntry({
         walletId: wallet.walletId,
         paymentId: null,
         type: 'TOP_UP',
         amount: input.amount.toString(),
+        idempotencyKey: input.idempotencyKey,
       });
 
       await this.audit.record({
         actor: actor.userId,
         action: 'TOP_UP_WALLET',
-        entityType: 'WALLET',
+        entityType: 'Wallet',
         entityId: wallet.walletId,
         reason:
           input.source === 'CARD'
             ? 'Simulated card top-up'
             : 'Agent cash top-up',
         details: {
-          walletId: wallet.walletId,
           ledgerEntryId: entry.ledgerEntryId,
-          amount: input.amount.toString(),
-          source: input.source,
-          targetUserId: target.userId,
+          idempotencyKey: input.idempotencyKey,
         },
       });
     });

@@ -4,10 +4,11 @@ import { IdempotencyConflictError } from '../../../shared/errors';
 import { Money } from '../../../shared/money';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { currentTransaction } from '../../../prisma/transaction-context';
-import type {
-  LedgerEntryRecord,
-  WalletRecord,
-  WalletRepository,
+import {
+  DuplicateTopUpKeyError,
+  type LedgerEntryRecord,
+  type WalletRecord,
+  type WalletRepository,
 } from '../application/ports/wallet-repository.port';
 import type { LedgerEntryType } from '../domain/ledger/ledger-entry-effects';
 
@@ -86,17 +87,29 @@ export class PrismaWalletRepository implements WalletRepository {
     return row ? this.toRecord(row) : null;
   }
 
+  async findTopUpByIdempotencyKey(
+    walletId: string,
+    idempotencyKey: string,
+  ): Promise<LedgerEntryRecord | null> {
+    const row = await this.client().ledgerEntry.findFirst({
+      where: { walletId, idempotencyKey },
+    });
+    return row ? this.toRecord(row) : null;
+  }
+
   async appendLedgerEntry(input: {
     walletId: string;
     paymentId?: string | null;
     type: LedgerEntryType;
     amount: string;
+    idempotencyKey?: string | null;
   }): Promise<LedgerEntryRecord> {
     try {
       const row = await this.client().ledgerEntry.create({
         data: {
           walletId: input.walletId,
           paymentId: input.paymentId ?? null,
+          idempotencyKey: input.idempotencyKey ?? null,
           type: input.type,
           amount: input.amount,
         },
@@ -108,6 +121,9 @@ export class PrismaWalletRepository implements WalletRepository {
         error !== null &&
         (error as { code?: string }).code === 'P2002'
       ) {
+        if (input.idempotencyKey) {
+          throw new DuplicateTopUpKeyError();
+        }
         throw new IdempotencyConflictError(
           `Ledger entry already exists for payment ${input.paymentId ?? 'n/a'} and type ${input.type}`,
         );
@@ -125,6 +141,7 @@ export class PrismaWalletRepository implements WalletRepository {
       ledgerEntryId: row.ledgerEntryId,
       walletId: row.walletId,
       paymentId: row.paymentId,
+      idempotencyKey: row.idempotencyKey,
       type: row.type as LedgerEntryType,
       amount: Money.of(row.amount.toString()).toString(),
       createdAtUtc: new Date(row.createdAtUtc.getTime()),

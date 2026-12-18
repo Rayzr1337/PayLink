@@ -1,6 +1,7 @@
 import { Money } from '../../../../shared/money';
 import { InsufficientFundsError } from '../errors/insufficient-funds.error';
 import { InvalidAmountError } from '../errors/invalid-amount.error';
+import { InvalidInputError } from '../errors/invalid-input.error';
 
 const ZERO = '0.00';
 const AMOUNT_INPUT_PATTERN = /^\d+(\.\d{1,2})?$/;
@@ -43,4 +44,11 @@ export function assertSufficientAvailable(
       available.toString(),
     );
   }
+}
+
+export function assertValidIdempotencyKey(value: unknown): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new InvalidInputError('Idempotency-Key header is required');
+  }
+  return value.trim();
 }
