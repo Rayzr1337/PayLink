@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
-import { LEDGER_QUERY_PORT, WALLET_PORT } from '../../shared/ports';
+import {
+  COMMISSION_PORT,
+  LEDGER_QUERY_PORT,
+  WALLET_PORT,
+} from '../../shared/ports';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { AuditModule } from '../audit/audit.module';
 import { TRANSACTION_RUNNER } from './application/ports/transaction-runner.port';
@@ -34,6 +38,7 @@ import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repositor
     UserService,
     WalletService,
     { provide: WALLET_PORT, useExisting: WalletService },
+    { provide: COMMISSION_PORT, useExisting: WalletService },
     { provide: LEDGER_QUERY_PORT, useExisting: WALLET_REPOSITORY },
     AuthGuard,
     RolesGuard,
@@ -41,6 +46,7 @@ import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repositor
   ],
   exports: [
     WALLET_PORT,
+    COMMISSION_PORT,
     LEDGER_QUERY_PORT,
     TRANSACTION_RUNNER,
     AuthGuard,
