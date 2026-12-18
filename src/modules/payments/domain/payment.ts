@@ -149,6 +149,59 @@ export class Payment {
     return copy;
   }
 
+  static restore(input: {
+    id: string;
+    reference: string;
+    userId: string;
+    agentUserId?: string;
+    serviceId: string;
+    billerCode: string;
+    channel: 'APP' | 'AGENT_TERMINAL';
+    idempotencyKey: string;
+    requestHash: string;
+    billAmount: Money;
+    fee: Money;
+    customerInputs: Record<string, string>;
+    status: PaymentStatus;
+    billerReference?: string;
+    createdAt: Date;
+    history: Array<{
+      from: PaymentStatus;
+      to: PaymentStatus;
+      reason: string;
+      at: Date;
+    }>;
+  }): Payment {
+    const payment = new Payment({
+      id: input.id,
+      reference: input.reference,
+      userId: input.userId,
+      agentUserId: input.agentUserId,
+      serviceId: input.serviceId,
+      billerCode: input.billerCode,
+      channel: input.channel,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: input.requestHash,
+      billAmount: input.billAmount,
+      fee: input.fee,
+      customerInputs: input.customerInputs,
+      status: input.status,
+      billerReference: input.billerReference,
+      createdAt: input.createdAt,
+    });
+    for (const entry of input.history) {
+      payment.historyEntries.push({
+        from: entry.from,
+        to: entry.to,
+        reason: entry.reason,
+        at: new Date(entry.at.getTime()),
+      });
+    }
+    payment.currentStatus = input.status;
+    payment.markHistoryPersisted();
+    return payment;
+  }
+
   private copyHistoryEntry(
     entry: PaymentHistoryEntry,
   ): PaymentHistoryEntry {
