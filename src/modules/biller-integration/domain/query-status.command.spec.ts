@@ -1,5 +1,5 @@
 import { FakeBillerGateway, FixedClock } from '../../../shared/testing';
-import type { PaymentResultPort } from '../../../shared';
+import type { BillerGatewayPort, PaymentResultPort } from '../../../shared';
 import type { SchedulerPort } from '../application/scheduler.port';
 import { UnknownRetryService } from '../application/unknown-retry.service';
 import { QueryStatusCommand } from './query-status.command';
@@ -116,6 +116,37 @@ describe('QueryStatusCommand and UnknownRetryService', () => {
         source: 'RETRY',
       },
     ]);
+  });
+
+  it('keeps scheduling 1, 5, and 15 minute retries when a status query rejects', async () => {
+    const clock = new FixedClock('2026-12-18T00:00:00.000Z');
+    const scheduler = new FakeScheduler(clock);
+    const gateway: BillerGatewayPort = {
+      inquiry: async () => {
+        throw new Error('unused in retry test');
+      },
+      pay: async () => {
+        throw new Error('unused in retry test');
+      },
+      queryStatus: async () => {
+        throw new Error('biller unavailable');
+      },
+    };
+    const paymentResult = new InMemoryPaymentResult();
+    const service = new UnknownRetryService(gateway, paymentResult, scheduler);
+
+    service.scheduleUnknownRetry('AQUACO', 'PL-20261218-00000099');
+    expect(scheduler.scheduled[0].delayMs).toBe(60_000);
+
+    await scheduler.runNext();
+    expect(scheduler.scheduled[0].delayMs).toBe(300_000);
+
+    await scheduler.runNext();
+    expect(scheduler.scheduled[0].delayMs).toBe(900_000);
+
+    await scheduler.runNext();
+    expect(scheduler.scheduled).toHaveLength(0);
+    expect(paymentResult.calls).toHaveLength(0);
   });
 
   it('applies REFUSED result with source RETRY and reason', async () => {

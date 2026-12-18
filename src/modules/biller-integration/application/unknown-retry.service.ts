@@ -4,6 +4,7 @@ import {
   PAYMENT_RESULT_PORT,
   type BillerGatewayPort,
   type PaymentResultPort,
+  type StatusQueryOutcome,
 } from '../../../shared';
 import { DEFAULT_BUSINESS_RULES } from '../../../shared/config/business-rules';
 import { QueryStatusCommand } from '../domain/query-status.command';
@@ -44,10 +45,20 @@ export class UnknownRetryService {
   }
 
   async execute(command: QueryStatusCommand): Promise<void> {
-    const { outcome } = await this.billerGateway.queryStatus({
-      billerCode: command.billerCode,
-      reference: command.reference,
-    });
+    let outcome: StatusQueryOutcome;
+    try {
+      ({ outcome } = await this.billerGateway.queryStatus({
+        billerCode: command.billerCode,
+        reference: command.reference,
+      }));
+    } catch (error) {
+      this.logger.warn(
+        `Status query for ${command.reference} failed on attempt ${command.attemptNumber}: ${
+          error instanceof Error ? error.message : String(error)
+        }; treating as PENDING`,
+      );
+      outcome = 'PENDING';
+    }
 
     if (outcome === 'CONFIRMED') {
       await this.applyResult({

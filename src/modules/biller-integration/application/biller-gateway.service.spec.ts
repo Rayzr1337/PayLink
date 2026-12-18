@@ -63,6 +63,13 @@ describe('BillerGatewayService', () => {
         return;
       }
 
+      if (url === '/electroco/v1/payments/PL-SLOW-STATUS') {
+        await new Promise((r) => setTimeout(r, 250));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'PAID' }));
+        return;
+      }
+
       if (url === '/aquaco/soap') {
         res.writeHead(200, { 'Content-Type': 'application/xml' });
         if (rawBody.includes('<InquiryRequest>')) {
@@ -230,6 +237,17 @@ describe('BillerGatewayService', () => {
 
     expect(electroOutcome.outcome).toBe('TIMEOUT');
     expect(aquaOutcome.outcome).toBe('CONFIRMED');
+  });
+
+  it('returns PENDING instead of throwing when a status query times out', async () => {
+    const service = createService(80);
+
+    await expect(
+      service.queryStatus({
+        billerCode: 'ELECTROCO',
+        reference: 'PL-SLOW-STATUS',
+      }),
+    ).resolves.toEqual({ outcome: 'PENDING' });
   });
 
   it('throws NotFoundError for an unknown biller code', async () => {

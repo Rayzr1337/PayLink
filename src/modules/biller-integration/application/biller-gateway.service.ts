@@ -101,6 +101,13 @@ export class BillerGatewayService implements BillerGatewayPort {
     reference: string;
   }): Promise<{ outcome: StatusQueryOutcome }> {
     const adapter = this.factory.getAdapter(input.billerCode);
-    return adapter.queryStatus({ reference: input.reference });
+    try {
+      return await adapter.queryStatus({ reference: input.reference });
+    } catch (error) {
+      if (error instanceof HttpTimeoutError) {
+        return { outcome: 'PENDING' };
+      }
+      throw error;
+    }
   }
 }
