@@ -50,6 +50,48 @@ function assertCustomerInputs(
   }
 }
 
+interface ParsedCreatePayment {
+  serviceId: string;
+  customerInputs: Record<string, string>;
+  billAmount: Money;
+  onBehalfOfUserId?: string;
+}
+
+function parseCreatePaymentBody(
+  body: CreatePaymentDto | undefined,
+): ParsedCreatePayment {
+  const customerInputs = body?.customerInputs;
+  assertCustomerInputs(customerInputs);
+  if (typeof body?.serviceId !== 'string' || body.serviceId.trim() === '') {
+    throw new BadRequestException('serviceId is required');
+  }
+  if (typeof body.billAmount !== 'string') {
+    throw new BadRequestException('billAmount must be a decimal string');
+  }
+  if (
+    body.onBehalfOfUserId !== undefined &&
+    (typeof body.onBehalfOfUserId !== 'string' ||
+      body.onBehalfOfUserId.trim() === '')
+  ) {
+    throw new BadRequestException('onBehalfOfUserId must be a non-empty string');
+  }
+
+  let billAmount: Money;
+  try {
+    billAmount = Money.of(body.billAmount);
+  } catch {
+    throw new BadRequestException('billAmount must be a valid amount');
+  }
+  return {
+    serviceId: body.serviceId,
+    customerInputs,
+    billAmount,
+    ...(body.onBehalfOfUserId
+      ? { onBehalfOfUserId: body.onBehalfOfUserId }
+      : {}),
+  };
+}
+
 @ApiTags('payments')
 @ApiHeader({ name: 'x-user-id', required: true })
 @Controller()
@@ -81,40 +123,21 @@ export class PaymentsController {
     if (!idempotencyKey?.trim()) {
       throw new BadRequestException('Idempotency-Key header is required');
     }
-    assertCustomerInputs(body?.customerInputs);
-    if (typeof body.serviceId !== 'string' || body.serviceId.trim() === '') {
-      throw new BadRequestException('serviceId is required');
-    }
-    if (typeof body.billAmount !== 'string') {
-      throw new BadRequestException('billAmount must be a decimal string');
-    }
-    if (
-      body.onBehalfOfUserId !== undefined &&
-      (typeof body.onBehalfOfUserId !== 'string' ||
-        body.onBehalfOfUserId.trim() === '')
-    ) {
-      throw new BadRequestException('onBehalfOfUserId must be a non-empty string');
-    }
-    let billAmount: Money;
-    try {
-      billAmount = Money.of(body.billAmount);
-    } catch {
-      throw new BadRequestException('billAmount must be a valid amount');
-    }
+    const payment = parseCreatePaymentBody(body);
 
-    if (body.onBehalfOfUserId && user.role !== 'AGENT') {
+    if (payment.onBehalfOfUserId && user.role !== 'AGENT') {
       throw new ForbiddenException('Only agents may pay on behalf of a customer');
     }
     if (user.role !== 'CUSTOMER' && user.role !== 'AGENT') {
       throw new ForbiddenException('Only customers and agents may create payments');
     }
     const execution = await this.payments.payWithOutcome({
-      userId: body.onBehalfOfUserId ?? user.userId,
-      serviceId: body.serviceId,
-      customerInputs: body.customerInputs,
-      billAmount,
-      channel: body.onBehalfOfUserId ? 'AGENT_TERMINAL' : 'APP',
-      ...(body.onBehalfOfUserId ? { agentUserId: user.userId } : {}),
+      userId: payment.onBehalfOfUserId ?? user.userId,
+      serviceId: payment.serviceId,
+      customerInputs: payment.customerInputs,
+      billAmount: payment.billAmount,
+      channel: payment.onBehalfOfUserId ? 'AGENT_TERMINAL' : 'APP',
+      ...(payment.onBehalfOfUserId ? { agentUserId: user.userId } : {}),
       idempotencyKey: idempotencyKey.trim(),
     });
     response.status(
