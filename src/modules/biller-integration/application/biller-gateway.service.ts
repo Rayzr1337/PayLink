@@ -36,7 +36,7 @@ export function createDefaultAdapterFactory(
     new TopUpNetAdapter(
       new FetchBillerHttpClient(config.timeoutMs),
       config.baseUrl,
-      config.callbackBaseUrl,
+      () => config.callbackBaseUrl,
     ),
   ]);
 }

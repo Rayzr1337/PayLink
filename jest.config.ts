@@ -26,6 +26,11 @@ const config: Config = {
     'apps/**/*.(t|j)s',
   ],
   coverageDirectory: './coverage',
+  coverageThreshold: {
+    './src/modules/*/domain/**/*.ts': {
+      lines: 70,
+    },
+  },
   testEnvironment: 'node',
 };
 

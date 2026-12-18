@@ -15,7 +15,7 @@ export class TopUpNetAdapter implements BillerAdapter {
   constructor(
     private readonly http: BillerHttpClient,
     private readonly baseUrl: string,
-    private readonly callbackBaseUrl: string,
+    private readonly callbackBaseUrl: string | (() => string),
   ) {}
 
   async inquiry(_input: BillerInquiryInput): Promise<{ amountDue: Money }> {
@@ -23,6 +23,10 @@ export class TopUpNetAdapter implements BillerAdapter {
   }
 
   async pay(input: BillerPayInput): Promise<BillerPayResult> {
+    const resolvedCallbackBase =
+      typeof this.callbackBaseUrl === 'function'
+        ? this.callbackBaseUrl()
+        : this.callbackBaseUrl;
     const res = await this.http.request({
       url: `${this.baseUrl}/topupnet/topup`,
       method: 'POST',
@@ -31,7 +35,7 @@ export class TopUpNetAdapter implements BillerAdapter {
         reference: input.reference,
         phoneNumber: input.fields.phoneNumber ?? '',
         amount: input.amount.toString(),
-        callbackUrl: `${this.callbackBaseUrl}/callbacks/topupnet`,
+        callbackUrl: `${resolvedCallbackBase}/callbacks/topupnet`,
       }),
     });
 
