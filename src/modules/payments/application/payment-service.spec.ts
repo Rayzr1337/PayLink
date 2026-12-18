@@ -96,7 +96,21 @@ async function createFixture(options: FixtureOptions = {}) {
   const commission = options.commission ?? new FakeCommission();
   const audit = options.audit ?? new InMemoryAudit();
   const clock = options.clock ?? new FixedClock(CLOCK_NOW);
-  const transactions: TransactionRunner = { run: (fn) => fn() };
+  const transactions: TransactionRunner = {
+    async run<T>(fn: () => Promise<T>): Promise<T> {
+      const restoreAudit = audit.snapshot();
+      const restoreWallet = wallet.snapshot();
+      const restorePayments = repository.snapshot();
+      try {
+        return await fn();
+      } catch (error: unknown) {
+        restorePayments();
+        restoreWallet();
+        restoreAudit();
+        throw error;
+      }
+    },
+  };
   const eventBus = new InProcessEventBus();
   const events = {
     completed: [] as PaymentCompleted[],
@@ -259,6 +273,102 @@ describe('PaymentService.pay', () => {
         'not completed',
       ),
     ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
+  it('rolls back charge and terminal state together, then retries once', async () => {
+    const fixture = await createFixture();
+    const charge = fixture.wallet.charge.bind(fixture.wallet);
+    const failingCharge = jest
+      .spyOn(fixture.wallet, 'charge')
+      .mockImplementation(async (paymentId) => {
+        await charge(paymentId);
+        throw new Error('injected charge failure');
+      });
+
+    await expect(fixture.service.pay(payCommand())).rejects.toThrow(
+      'injected charge failure',
+    );
+    const pending = await fixture.repository.findByIdempotency('user-1', 'key-1');
+    expect(pending?.status).toBe(PaymentStatus.SENT_TO_BILLER);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE')).toHaveLength(0);
+    expect((await fixture.wallet.getBalances('user-1')).held.toString()).toBe('102.50');
+
+    failingCharge.mockRestore();
+    await expect(
+      fixture.service.applyBillerResult({
+        reference: pending!.reference,
+        outcome: 'CONFIRMED',
+        source: 'RETRY',
+      }),
+    ).resolves.toBe('APPLIED');
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE')).toHaveLength(1);
+    expect(
+      (await fixture.repository.findByReference(pending!.reference))?.status,
+    ).toBe(PaymentStatus.COMPLETED);
+  });
+
+  it('rolls back hold release and failure transitions together, then retries safely', async () => {
+    const biller = new FakeBillerGateway({
+      defaultPayResult: { outcome: 'REFUSED', reason: 'biller refusal' },
+    });
+    const fixture = await createFixture({ biller });
+    const release = fixture.wallet.releaseHold.bind(fixture.wallet);
+    const failingRelease = jest
+      .spyOn(fixture.wallet, 'releaseHold')
+      .mockImplementation(async (paymentId) => {
+        await release(paymentId);
+        throw new Error('injected release failure');
+      });
+
+    await expect(fixture.service.pay(payCommand())).rejects.toThrow(
+      'injected release failure',
+    );
+    const pending = await fixture.repository.findByIdempotency('user-1', 'key-1');
+    expect(pending?.status).toBe(PaymentStatus.SENT_TO_BILLER);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(0);
+    expect((await fixture.wallet.getBalances('user-1')).held.toString()).toBe('102.50');
+
+    failingRelease.mockRestore();
+    await fixture.service.applyBillerResult({
+      reference: pending!.reference,
+      outcome: 'REFUSED',
+      source: 'RETRY',
+    });
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(1);
+    expect(
+      (await fixture.repository.findByReference(pending!.reference))?.status,
+    ).toBe(PaymentStatus.REFUNDED);
+  });
+
+  it('rolls back refund ledger and payment when approval audit fails', async () => {
+    const fixture = await createFixture();
+    const payment = await fixture.service.pay(payCommand());
+    await fixture.service.requestRefund(
+      payment.reference,
+      'user-1',
+      'Duplicate bill payment',
+    );
+    const record = fixture.audit.record.bind(fixture.audit);
+    const failingAudit = jest
+      .spyOn(fixture.audit, 'record')
+      .mockImplementation(async (entry) => {
+        await record(entry);
+        if (entry.action === 'APPROVE_PAYMENT_REFUND') {
+          throw new Error('injected audit failure');
+        }
+      });
+
+    await expect(
+      fixture.service.approveRefund(payment.reference, 'support-1'),
+    ).rejects.toThrow('injected audit failure');
+    expect(
+      (await fixture.repository.findByReference(payment.reference))?.status,
+    ).toBe(PaymentStatus.COMPLETED);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'REFUND')).toHaveLength(0);
+
+    failingAudit.mockRestore();
+    await fixture.service.approveRefund(payment.reference, 'support-1');
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'REFUND')).toHaveLength(1);
   });
 
   it('completes a successful payment with charge, fee income and event', async () => {
