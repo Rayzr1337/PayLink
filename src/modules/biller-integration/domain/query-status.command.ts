@@ -9,15 +9,20 @@ export class QueryStatusCommand {
   ) {}
 
   get delayMs(): number {
-    const minutes =
-      this.retryDelaysMinutes[this.attemptNumber - 1] ??
-      this.retryDelaysMinutes[this.retryDelaysMinutes.length - 1] ??
-      1;
+    const index = Math.min(
+      Math.max(0, this.attemptNumber - 1),
+      Math.max(0, this.retryDelaysMinutes.length - 1),
+    );
+    const minutes = this.retryDelaysMinutes[index] ?? 1;
     return minutes * 60_000;
   }
 
+  hasNextAttempt(): boolean {
+    return this.attemptNumber < this.retryDelaysMinutes.length;
+  }
+
   nextAttempt(): QueryStatusCommand | null {
-    if (this.attemptNumber >= this.retryDelaysMinutes.length) {
+    if (!this.hasNextAttempt()) {
       return null;
     }
     return new QueryStatusCommand(

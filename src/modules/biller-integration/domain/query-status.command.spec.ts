@@ -54,7 +54,9 @@ describe('QueryStatusCommand and UnknownRetryService', () => {
     expect(cmd.billerCode).toBe('ELECTROCO');
     expect(cmd.reference).toBe('PL-20261218-00000010');
     expect(cmd.attemptNumber).toBe(1);
+    expect(cmd.hasNextAttempt()).toBe(true);
     expect(cmd.nextAttempt()?.attemptNumber).toBe(2);
+    expect(new QueryStatusCommand('ELECTROCO', 'PL-1', 3).hasNextAttempt()).toBe(false);
     expect(new QueryStatusCommand('ELECTROCO', 'PL-1', 3).nextAttempt()).toBeNull();
   });
 
