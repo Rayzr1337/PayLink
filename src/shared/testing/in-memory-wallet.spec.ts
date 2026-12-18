@@ -1,5 +1,9 @@
-import { InsufficientFundsError } from '../errors';
+import {
+  IdempotencyConflictError,
+  InsufficientFundsError,
+} from '../errors';
 import { Money } from '../money';
+import type { LedgerQueryPort } from '../ports';
 import { InMemoryWallet } from './in-memory-wallet';
 
 describe('InMemoryWallet', () => {
@@ -199,5 +203,150 @@ describe('InMemoryWallet', () => {
     expect(
       (await wallet.getBalances('user-1')).available.toString(),
     ).toBe('160.00');
+  });
+
+  it('returns without a new entry for the same top-up key and amount', async () => {
+    const wallet = new InMemoryWallet();
+
+    await wallet.topUp({
+      userId: 'user-1',
+      amount: Money.of('100.00'),
+      source: 'CARD',
+      actorId: 'user-1',
+      idempotencyKey: 'topup-key-1',
+    });
+    await wallet.topUp({
+      userId: 'user-1',
+      amount: Money.of('100.00'),
+      source: 'CARD',
+      actorId: 'user-1',
+      idempotencyKey: 'topup-key-1',
+    });
+
+    expect(wallet.entries).toHaveLength(1);
+    expect(
+      (await wallet.getBalances('user-1')).available.toString(),
+    ).toBe('100.00');
+  });
+
+  it('throws IdempotencyConflictError when a top-up key is reused with a different amount', async () => {
+    const wallet = new InMemoryWallet();
+
+    await wallet.topUp({
+      userId: 'user-1',
+      amount: Money.of('100.00'),
+      source: 'CARD',
+      actorId: 'user-1',
+      idempotencyKey: 'topup-key-1',
+    });
+
+    await expect(
+      wallet.topUp({
+        userId: 'user-1',
+        amount: Money.of('150.00'),
+        source: 'CARD',
+        actorId: 'user-1',
+        idempotencyKey: 'topup-key-1',
+      }),
+    ).rejects.toBeInstanceOf(IdempotencyConflictError);
+
+    expect(wallet.entries).toHaveLength(1);
+    expect(
+      (await wallet.getBalances('user-1')).available.toString(),
+    ).toBe('100.00');
+  });
+
+  it('scopes top-up idempotency keys per wallet', async () => {
+    const wallet = new InMemoryWallet();
+
+    await wallet.topUp({
+      userId: 'user-1',
+      amount: Money.of('100.00'),
+      source: 'CARD',
+      actorId: 'user-1',
+      idempotencyKey: 'shared-key',
+    });
+    await wallet.topUp({
+      userId: 'user-2',
+      amount: Money.of('50.00'),
+      source: 'CARD',
+      actorId: 'user-2',
+      idempotencyKey: 'shared-key',
+    });
+
+    expect(wallet.entries).toHaveLength(2);
+    expect(
+      (await wallet.getBalances('user-1')).available.toString(),
+    ).toBe('100.00');
+    expect(
+      (await wallet.getBalances('user-2')).available.toString(),
+    ).toBe('50.00');
+  });
+
+  it('lists payment ledger entries with string deltas and timestamps', async () => {
+    const wallet = await fundedWallet('200.00');
+    await wallet.hold({
+      userId: 'user-1',
+      paymentId: 'payment-1',
+      amount: Money.of('50.00'),
+    });
+    await wallet.hold({
+      userId: 'user-1',
+      paymentId: 'payment-2',
+      amount: Money.of('25.00'),
+    });
+    await wallet.creditFeeIncome('payment-1', Money.of('2.50'));
+    await wallet.charge('payment-1');
+    await wallet.refund({
+      paymentId: 'payment-1',
+      amount: Money.of('10.00'),
+      approvedBy: 'admin-1',
+      reason: 'support refund',
+    });
+    await wallet.releaseHold('payment-2');
+
+    const ledger = wallet as unknown as LedgerQueryPort;
+    const paymentOneEntries = await ledger.listEntriesByPayment('payment-1');
+
+    expect(paymentOneEntries.map((entry) => entry.type)).toEqual([
+      'HOLD',
+      'FEE_INCOME',
+      'CHARGE',
+      'REFUND',
+    ]);
+    expect(paymentOneEntries.map((entry) => entry.availableDelta)).toEqual([
+      '-50.00',
+      '2.50',
+      '0.00',
+      '10.00',
+    ]);
+    expect(paymentOneEntries.map((entry) => entry.heldDelta)).toEqual([
+      '50.00',
+      '0.00',
+      '-50.00',
+      '0.00',
+    ]);
+    for (const entry of paymentOneEntries) {
+      expect(entry.id).toEqual(expect.any(String));
+      expect(entry.id.length).toBeGreaterThan(0);
+      expect(entry.walletId).toEqual(expect.any(String));
+      expect(entry.paymentId).toBe('payment-1');
+      expect(entry.createdAt).toBe(new Date(entry.createdAt).toISOString());
+    }
+
+    const paymentTwoEntries = await ledger.listEntriesByPayment('payment-2');
+    expect(paymentTwoEntries.map((entry) => entry.type)).toEqual([
+      'HOLD',
+      'RELEASE_HOLD',
+    ]);
+    expect(paymentTwoEntries.map((entry) => entry.availableDelta)).toEqual([
+      '-25.00',
+      '25.00',
+    ]);
+    expect(paymentTwoEntries.map((entry) => entry.heldDelta)).toEqual([
+      '25.00',
+      '-25.00',
+    ]);
+    expect(await ledger.listEntriesByPayment('missing')).toEqual([]);
   });
 });
