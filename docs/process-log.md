@@ -47,3 +47,11 @@
 - Changed for others: `AUDIT_QUERY_PORT` and `LEDGER_QUERY_PORT` are now available for Payments and other modules; `Idempotency-Key` header contract documented in `docs/CONTRACTS.md`; `PrismaWalletRepository` implements both `WalletRepository` and `LedgerQueryPort`; `AuditModule` exports `AUDIT_PORT` and `AUDIT_QUERY_PORT`; `AccountsWalletModule` exports `WALLET_PORT` and `LEDGER_QUERY_PORT`. No new decisions beyond D-027–D-030 (already recorded by Eyad).
 - Verified: `npm run lint` (clean), `npm test -- --runInBand` (14 unit suites, 116 tests passed), `npm run build` (clean). Integration tests require `TEST_DATABASE_URL='postgresql://paylink:paylink@localhost:5432/paylink?schema=public'` with running PostgreSQL.
 - Next: Eyad reviews the branch (not pushed); integration verification against live PostgreSQL when Docker is available; no further wallet/accounts/audit work unless scope changes.
+
+## Eyad — 2026-12-18 (Swagger/OpenAPI)
+
+- Finished: added @nestjs/swagger dependency; created src/swagger/swagger-setup.ts with setupSwagger function that builds DocumentBuilder (title "PayLink API", version "1.0", bearer auth) and serves Swagger UI at /docs and JSON spec at /docs-json; updated src/main.ts to call setupSwagger; configured nest-cli.json with @nestjs/swagger compiler plugin (dtoFileNameSuffix: .dto.ts, controllerFileNameSuffix: .controller.ts, classValidatorShim: false, introspectComments: false); added test/swagger-setup.spec.ts with 3 tests (document title, /health path, /docs-json 200 response via supertest).
+- Blocked/constraints: none; supertest already in devDependencies so integration test runs.
+- Changed for others: all modules with HTTP endpoints now have auto-generated OpenAPI docs; controller owners add @ApiTags on controllers and @ApiHeader for x-user-id / Idempotency-Key where used; DTO files must use .dto.ts suffix; decision D-031 recorded; CONTRACTS.md updated.
+- Verified: npm run lint (clean), npm run build (clean), npm test -- --runInBand (34 suites, 286 tests passed including 3 new swagger tests); started app and confirmed GET /docs-json returns JSON containing "/health" path and "PayLink API" title.
+- Next: controller owners add @ApiTags and @ApiHeader decorators; verify 20+ endpoints documented in generated spec.
