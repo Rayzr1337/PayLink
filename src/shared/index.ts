@@ -6,3 +6,4 @@ export * from './events';
 export * from './money';
 export * from './ports';
 export * from './testing';
+export * from './transaction-runner';
