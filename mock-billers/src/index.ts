@@ -7,6 +7,7 @@ const callbackDelayMs = Number(process.env.TOPUPNET_CALLBACK_DELAY_MS ?? 100);
 const { app } = createMockBillersApp({
   aquaCoDefaultDelayMs,
   callbackDelayMs,
+  electroCoV2Secret: process.env.ELECTROCO_V2_SECRET,
 });
 
 const server = app.listen(port, () => {

@@ -20,6 +20,7 @@ services:
     environment:
       PORT: 4000
       AQUACO_DEFAULT_DELAY_MS: ${AQUACO_DEFAULT_DELAY_MS:-2000}
+      ELECTROCO_V2_SECRET: ${ELECTROCO_V2_SECRET:-dev-electroco-v2-secret}
     ports:
       - "${MOCK_BILLERS_PORT:-4000}:4000"
     healthcheck:
@@ -35,6 +36,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink}@db:5432/${POSTGRES_DB:-paylink}
       MOCK_BILLERS_URL: http://mock-billers:4000
       PUBLIC_CALLBACK_BASE_URL: http://app:3000
+      ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
+      ELECTROCO_V2_SECRET: ${ELECTROCO_V2_SECRET:-dev-electroco-v2-secret}
     ports:
       - "3000:3000"
     depends_on:

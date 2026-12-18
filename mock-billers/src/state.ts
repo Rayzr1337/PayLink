@@ -63,7 +63,9 @@ export function toPiasters(amountStr: string): number {
 
 export async function waitMs(ms: number): Promise<void> {
   if (ms > 0) {
-    await sleep(ms);
+    // Do not keep the process alive for long injected delays after the client
+    // has already timed out and disconnected.
+    await sleep(ms, undefined, { ref: false });
   }
 }
 
