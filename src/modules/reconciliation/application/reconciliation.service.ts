@@ -13,9 +13,14 @@ import {
 } from '../../../shared/ports';
 import {
   reconcileSettlement,
+  type ReconcileBillerResultAction,
+  type ReconcileDifferenceRecord,
   type ReconcilePaymentSnapshot,
 } from '../domain/reconcile-settlement';
-import { parseSettlementCsv } from '../domain/settlement-csv.parser';
+import {
+  parseSettlementCsv,
+  type ParsedSettlementRow,
+} from '../domain/settlement-csv.parser';
 import {
   PAYMENT_LOOKUP_PORT,
   type PaymentLookupPort,
@@ -69,24 +74,12 @@ export class ReconciliationService {
     input: ProcessSettlementFileInput,
   ): Promise<ReconciliationReportResult> {
     const rows = parseSettlementCsv(input.csv);
-
-    const paymentsByReference = new Map<string, ReconcilePaymentSnapshot>();
-    for (const row of rows) {
-      if (paymentsByReference.has(row.reference)) {
-        continue;
-      }
-      const payment = await this.paymentLookup.findByReference(row.reference);
-      if (payment) {
-        paymentsByReference.set(row.reference, payment);
-      }
-    }
-
+    const paymentsByReference = await this.loadPaymentsByReference(rows);
     const unknownPayments =
       await this.paymentLookup.listUnknownByBillerAndDate(
         input.billerCode,
         input.date,
       );
-
     const outcome = reconcileSettlement(
       rows,
       paymentsByReference,
@@ -94,73 +87,17 @@ export class ReconciliationService {
     );
 
     const now = this.clock.now();
-
-    const report = await this.reportRepo.create({
-      billerId: input.billerCode,
-      reportDateUtc: new Date(input.date),
-      createdAtUtc: now,
-    });
-
-    const records = await this.settlementRecordRepo.createMany(
-      rows.map((row) => ({
-        billerId: input.billerCode,
-        reportId: report.reportId,
-        paymentId: null,
-        externalReference: row.reference,
-        amount: row.amount,
-        settledAtUtc: row.paidAt,
-      })),
+    const report = await this.createReport(input, now);
+    const records = await this.storeSettlementRecords(input, report, rows);
+    const differences = await this.storeDifferences(
+      report,
+      records,
+      outcome.differences,
     );
 
-    const recordsByReference = new Map(
-      records.map((record) => [record.externalReference, record]),
-    );
-
-    const differences = await this.differenceRepo.createMany(
-      outcome.differences.map((difference) => ({
-        reportId: report.reportId,
-        settlementRecordId:
-          recordsByReference.get(difference.externalReference)
-            ?.settlementRecordId ?? null,
-        paymentId: null,
-        differenceType: difference.differenceType,
-        amount: difference.amount,
-        details: difference.details,
-      })),
-    );
-
-    for (const action of outcome.billerResultActions) {
-      await this.paymentResult.applyBillerResult({
-        reference: action.reference,
-        outcome: action.outcome,
-        source: action.source,
-        reason: action.reason,
-      });
-    }
-
-    await this.auditPort.record({
-      actor: input.actorId,
-      action: 'PROCESS_SETTLEMENT_FILE',
-      entityType: 'ReconciliationReport',
-      entityId: report.reportId,
-      reason: `Processed settlement file for ${input.billerCode} on ${input.date}`,
-      at: now,
-      details: {
-        billerCode: input.billerCode,
-        date: input.date,
-        recordCount: records.length,
-        differenceCount: differences.length,
-      },
-    });
-
-    const event: SettlementFileReceived = {
-      type: 'SettlementFileReceived',
-      settlementId: report.reportId,
-      billerCode: input.billerCode,
-      date: input.date,
-      occurredAt: now.toISOString(),
-    };
-    await this.eventBus.publish(event);
+    await this.applyBillerResults(outcome.billerResultActions);
+    await this.recordAudit(input, report, records, differences, now);
+    await this.publishSettlementFileReceived(input, report, now);
 
     return { ...report, records, differences };
   }
@@ -177,5 +114,123 @@ export class ReconciliationService {
     ]);
 
     return { ...report, records, differences };
+  }
+
+  private async loadPaymentsByReference(
+    rows: readonly ParsedSettlementRow[],
+  ): Promise<Map<string, ReconcilePaymentSnapshot>> {
+    const payments = new Map<string, ReconcilePaymentSnapshot>();
+    for (const row of rows) {
+      if (payments.has(row.reference)) {
+        continue;
+      }
+      const payment = await this.paymentLookup.findByReference(row.reference);
+      if (payment) {
+        payments.set(row.reference, payment);
+      }
+    }
+    return payments;
+  }
+
+  private createReport(
+    input: ProcessSettlementFileInput,
+    now: Date,
+  ): Promise<ReconciliationReportEntity> {
+    return this.reportRepo.create({
+      billerId: input.billerCode,
+      reportDateUtc: new Date(input.date),
+      createdAtUtc: now,
+    });
+  }
+
+  private storeSettlementRecords(
+    input: ProcessSettlementFileInput,
+    report: ReconciliationReportEntity,
+    rows: readonly ParsedSettlementRow[],
+  ): Promise<SettlementRecordEntity[]> {
+    return this.settlementRecordRepo.createMany(
+      rows.map((row) => ({
+        billerId: input.billerCode,
+        reportId: report.reportId,
+        paymentId: null,
+        externalReference: row.reference,
+        amount: row.amount,
+        settledAtUtc: row.paidAt,
+      })),
+    );
+  }
+
+  private storeDifferences(
+    report: ReconciliationReportEntity,
+    records: readonly SettlementRecordEntity[],
+    differences: readonly ReconcileDifferenceRecord[],
+  ): Promise<ReconciliationDifferenceEntity[]> {
+    const recordsByReference = new Map(
+      records.map((record) => [record.externalReference, record]),
+    );
+
+    return this.differenceRepo.createMany(
+      differences.map((difference) => ({
+        reportId: report.reportId,
+        settlementRecordId:
+          recordsByReference.get(difference.externalReference)
+            ?.settlementRecordId ?? null,
+        paymentId: null,
+        differenceType: difference.differenceType,
+        amount: difference.amount,
+        details: difference.details,
+      })),
+    );
+  }
+
+  private async applyBillerResults(
+    actions: readonly ReconcileBillerResultAction[],
+  ): Promise<void> {
+    for (const action of actions) {
+      await this.paymentResult.applyBillerResult({
+        reference: action.reference,
+        outcome: action.outcome,
+        source: action.source,
+        reason: action.reason,
+      });
+    }
+  }
+
+  private recordAudit(
+    input: ProcessSettlementFileInput,
+    report: ReconciliationReportEntity,
+    records: readonly SettlementRecordEntity[],
+    differences: readonly ReconciliationDifferenceEntity[],
+    now: Date,
+  ): Promise<void> {
+    return this.auditPort.record({
+      actor: input.actorId,
+      action: 'PROCESS_SETTLEMENT_FILE',
+      entityType: 'ReconciliationReport',
+      entityId: report.reportId,
+      reason: `Processed settlement file for ${input.billerCode} on ${input.date}`,
+      at: now,
+      details: {
+        billerCode: input.billerCode,
+        date: input.date,
+        recordCount: records.length,
+        differenceCount: differences.length,
+      },
+    });
+  }
+
+  private publishSettlementFileReceived(
+    input: ProcessSettlementFileInput,
+    report: ReconciliationReportEntity,
+    now: Date,
+  ): Promise<void> {
+    const event: SettlementFileReceived = {
+      type: 'SettlementFileReceived',
+      settlementId: report.reportId,
+      billerCode: input.billerCode,
+      date: input.date,
+      occurredAt: now.toISOString(),
+    };
+    return this.eventBus.publish(event);
   }
 }
