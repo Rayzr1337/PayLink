@@ -10,6 +10,7 @@ describe('InMemoryWallet', () => {
       amount: Money.of(amount),
       source: 'CARD',
       actorId: 'user-1',
+      idempotencyKey: 'topup-1',
     });
     return wallet;
   }

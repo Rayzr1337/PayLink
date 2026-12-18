@@ -163,6 +163,7 @@ export class InMemoryWallet implements WalletPort {
     amount: Money;
     source: 'CARD' | 'AGENT_CASH';
     actorId: string;
+    idempotencyKey: string;
   }): Promise<void> {
     this.record({
       type: 'TOP_UP',

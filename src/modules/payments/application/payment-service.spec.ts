@@ -116,6 +116,7 @@ async function createFixture(options: FixtureOptions = {}) {
       amount: Money.of(options.fundedAmount ?? '1000.00'),
       source: 'CARD',
       actorId: 'user-1',
+      idempotencyKey: 'topup-1',
     });
   }
 
