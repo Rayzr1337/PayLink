@@ -93,6 +93,20 @@ export class InMemoryPaymentRepository implements PaymentRepository {
     return this.payments.get(reference)?.clone() ?? null;
   }
 
+  async listUnknownByBillerAndDate(
+    billerCode: string,
+    date: string,
+  ): Promise<Payment[]> {
+    return [...this.payments.values()]
+      .filter(
+        (payment) =>
+          payment.billerCode === billerCode &&
+          payment.status === PaymentStatus.UNKNOWN &&
+          payment.createdAt.toISOString().slice(0, 10) === date,
+      )
+      .map((payment) => payment.clone());
+  }
+
   async findByIdempotency(
     userId: string,
     key: string,

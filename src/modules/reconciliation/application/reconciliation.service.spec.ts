@@ -15,6 +15,7 @@ import { ReconciliationService } from './reconciliation.service';
 
 describe('ReconciliationService', () => {
   const actorId = '00000000-0000-4000-8000-000000000002';
+  const billerId = '00000000-0000-4000-8000-000000000021';
   const date = '2026-12-18';
   const now = new Date('2026-12-18T23:00:00.000Z');
 
@@ -24,6 +25,9 @@ describe('ReconciliationService', () => {
     const settlementRecords = new InMemorySettlementRecordRepository();
     const reportRepo = new InMemoryReconciliationReportRepository();
     const differenceRepo = new InMemoryReconciliationDifferenceRepository();
+    const billerLookup = {
+      findIdByCode: jest.fn().mockResolvedValue(billerId),
+    };
     const paymentLookup = new InMemoryPaymentLookup(payments);
     const paymentResult = new InMemoryPaymentResult();
     const audit = new InMemoryAudit();
@@ -34,6 +38,7 @@ describe('ReconciliationService', () => {
       settlementRecords,
       reportRepo,
       differenceRepo,
+      billerLookup,
       paymentLookup,
       paymentResult,
       audit,
@@ -46,6 +51,7 @@ describe('ReconciliationService', () => {
       settlementRecords,
       reportRepo,
       differenceRepo,
+      billerLookup,
       paymentLookup,
       paymentResult,
       audit,
@@ -89,6 +95,11 @@ describe('ReconciliationService', () => {
 
     expect(report.differences).toHaveLength(0);
     expect(report.records).toHaveLength(1);
+    expect(report.billerId).toBe(billerId);
+    expect(report.records[0].billerId).toBe(billerId);
+    expect(harness.billerLookup.findIdByCode).toHaveBeenCalledWith(
+      'ELECTROCO',
+    );
     expect(harness.paymentResult.calls).toHaveLength(0);
     expect(harness.audit.entries).toHaveLength(1);
     expect(harness.audit.entries[0]).toMatchObject({

@@ -1,8 +1,13 @@
 import { Module } from '@nestjs/common';
+import { PrismaModule } from '../../prisma/prisma.module';
 import { SystemClock } from '../../shared/clock';
 import { EventBusModule } from '../../shared/event-bus.module';
 import { CLOCK_PORT } from '../../shared/ports';
-import { AdminRoleGuard } from './api/admin-role.guard';
+import { AccountsWalletModule } from '../accounts-wallet/accounts-wallet.module';
+import { AuditModule } from '../audit/audit.module';
+import { BillerCatalogModule } from '../biller-catalog/biller-catalog.module';
+import { PaymentsModule } from '../payments/payments.module';
+import { PaymentQueryModule } from '../payments/infrastructure/payment-query.module';
 import { ReconciliationController } from './api/reconciliation.controller';
 import { ReconciliationExceptionFilter } from './api/reconciliation-exception.filter';
 import { ReconciliationService } from './application/reconciliation.service';
@@ -16,11 +21,18 @@ import { PrismaReconciliationReportRepository } from './infrastructure/prisma-re
 import { PrismaSettlementRecordRepository } from './infrastructure/prisma-settlement-record.repository';
 
 @Module({
-  imports: [EventBusModule],
+  imports: [
+    PrismaModule,
+    EventBusModule,
+    AccountsWalletModule,
+    AuditModule,
+    BillerCatalogModule,
+    PaymentsModule,
+    PaymentQueryModule,
+  ],
   controllers: [ReconciliationController],
   providers: [
     ReconciliationService,
-    AdminRoleGuard,
     ReconciliationExceptionFilter,
     {
       provide: SETTLEMENT_RECORD_REPOSITORY,

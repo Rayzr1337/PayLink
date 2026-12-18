@@ -6,6 +6,7 @@ import type { App } from 'supertest/types';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { PrismaTransactionRunner } from '../src/modules/accounts-wallet/infrastructure/prisma-transaction.runner';
 import { PrismaPaymentRepository } from '../src/modules/payments/infrastructure/prisma-payment.repository';
+import { PrismaPaymentQuery } from '../src/modules/payments/infrastructure/prisma-payment-query';
 import { PaymentService } from '../src/modules/payments/application/payment-service';
 import { Payment } from '../src/modules/payments/domain/payment';
 import {
@@ -157,6 +158,53 @@ describe('Payments persistence (PostgreSQL)', () => {
     expect(stored?.history[0].reason).toBe('Funds held');
     expect(stored?.history[1].reason).toBe('Sent to biller');
     expect(stored?.pendingHistory).toHaveLength(0);
+  });
+
+  it('looks up only UNKNOWN payments within the requested UTC day', async () => {
+    const userId = await createTestUser();
+    const repository = new PrismaPaymentRepository(prisma);
+    const matching = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP01',
+      status: PaymentStatus.UNKNOWN,
+    });
+    const nextDay = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP02',
+      idempotencyKey: 'idem-lookup-2',
+      requestHash: 'hash-lookup-2',
+      status: PaymentStatus.UNKNOWN,
+    });
+    const completed = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP03',
+      idempotencyKey: 'idem-lookup-3',
+      requestHash: 'hash-lookup-3',
+      status: PaymentStatus.COMPLETED,
+    });
+
+    await repository.create(matching);
+    await repository.create(nextDay);
+    await repository.create(completed);
+    await prisma.payment.update({
+      where: { paymentId: matching.id },
+      data: { createdAtUtc: new Date('2026-12-18T23:59:59.999Z') },
+    });
+    await prisma.payment.update({
+      where: { paymentId: nextDay.id },
+      data: { createdAtUtc: new Date('2026-12-19T00:00:00.000Z') },
+    });
+    await prisma.payment.update({
+      where: { paymentId: completed.id },
+      data: { createdAtUtc: new Date('2026-12-18T12:00:00.000Z') },
+    });
+
+    const query = new PrismaPaymentQuery(repository);
+    const unknownPayments = await query.listUnknownByBillerAndDate(
+      'ELECTROCO',
+      '2026-12-18',
+    );
+
+    expect(unknownPayments).toEqual([
+      { reference: matching.reference, billAmount: matching.billAmount },
+    ]);
   });
 
   it('persists one refund request and compare-and-sets approval', async () => {

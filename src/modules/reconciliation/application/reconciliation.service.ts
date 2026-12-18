@@ -5,10 +5,12 @@ import { NotFoundError } from '../../../shared/errors';
 import type { SettlementFileReceived } from '../../../shared/events';
 import {
   AUDIT_PORT,
+  BILLER_LOOKUP_PORT,
   CLOCK_PORT,
   EVENT_BUS_PORT,
   PAYMENT_RESULT_PORT,
   type AuditPort,
+  type BillerLookupPort,
   type PaymentResultPort,
 } from '../../../shared/ports';
 import {
@@ -58,6 +60,8 @@ export class ReconciliationService {
     private readonly reportRepo: ReconciliationReportRepository,
     @Inject(RECONCILIATION_DIFFERENCE_REPOSITORY)
     private readonly differenceRepo: ReconciliationDifferenceRepository,
+    @Inject(BILLER_LOOKUP_PORT)
+    private readonly billerLookup: BillerLookupPort,
     @Inject(PAYMENT_LOOKUP_PORT)
     private readonly paymentLookup: PaymentLookupPort,
     @Inject(PAYMENT_RESULT_PORT)
@@ -74,6 +78,7 @@ export class ReconciliationService {
     input: ProcessSettlementFileInput,
   ): Promise<ReconciliationReportResult> {
     const rows = parseSettlementCsv(input.csv);
+    const billerId = await this.billerLookup.findIdByCode(input.billerCode);
     const paymentsByReference = await this.loadPaymentsByReference(rows);
     const unknownPayments =
       await this.paymentLookup.listUnknownByBillerAndDate(
@@ -87,8 +92,12 @@ export class ReconciliationService {
     );
 
     const now = this.clock.now();
-    const report = await this.createReport(input, now);
-    const records = await this.storeSettlementRecords(input, report, rows);
+    const report = await this.createReport(input, billerId, now);
+    const records = await this.storeSettlementRecords(
+      billerId,
+      report,
+      rows,
+    );
     const differences = await this.storeDifferences(
       report,
       records,
@@ -134,23 +143,24 @@ export class ReconciliationService {
 
   private createReport(
     input: ProcessSettlementFileInput,
+    billerId: string,
     now: Date,
   ): Promise<ReconciliationReportEntity> {
     return this.reportRepo.create({
-      billerId: input.billerCode,
+      billerId,
       reportDateUtc: new Date(input.date),
       createdAtUtc: now,
     });
   }
 
   private storeSettlementRecords(
-    input: ProcessSettlementFileInput,
+    billerId: string,
     report: ReconciliationReportEntity,
     rows: readonly ParsedSettlementRow[],
   ): Promise<SettlementRecordEntity[]> {
     return this.settlementRecordRepo.createMany(
       rows.map((row) => ({
-        billerId: input.billerCode,
+        billerId,
         reportId: report.reportId,
         paymentId: null,
         externalReference: row.reference,
