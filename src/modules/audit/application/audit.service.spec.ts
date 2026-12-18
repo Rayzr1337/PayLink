@@ -139,23 +139,22 @@ describe('AuditService', () => {
 });
 
 describe('AuditQueryService', () => {
-  it('returns audit history for a payment entity', async () => {
+  it('returns audit entries with string timestamps for an entity', async () => {
     const repository = new FakeAuditRepository();
-    const service = new AuditService(
-      repository,
-      fixedClock(new Date('2026-12-18T10:00:00.000Z')),
-    );
+    const at = new Date('2026-12-18T10:00:00.000Z');
+    const service = new AuditService(repository, fixedClock(at));
     await service.record({
       actor: 'U1',
       action: 'HOLD_FUNDS',
-      entityType: 'PAYMENT',
+      entityType: 'Payment',
       entityId: 'payment-1',
       reason: 'Payment initiated',
+      details: { ledgerEntryId: 'ledger-1', ledgerType: 'HOLD' },
     });
     await service.record({
       actor: 'U1',
       action: 'CHARGE_PAYMENT',
-      entityType: 'PAYMENT',
+      entityType: 'Payment',
       entityId: 'payment-1',
       reason: 'Biller confirmed',
     });
@@ -168,12 +167,34 @@ describe('AuditQueryService', () => {
     });
 
     const query = new AuditQueryService(repository);
-    const history = await query.findByPayment('payment-1');
+    const history = await query.findByEntity({
+      entityType: 'Payment',
+      entityId: 'payment-1',
+    });
 
-    expect(history.map((entry) => entry.what)).toEqual([
-      'HOLD_FUNDS',
-      'CHARGE_PAYMENT',
+    expect(history).toEqual([
+      {
+        id: 'audit-1',
+        actor: 'U1',
+        action: 'HOLD_FUNDS',
+        entityType: 'Payment',
+        entityId: 'payment-1',
+        reason: 'Payment initiated',
+        details: { ledgerEntryId: 'ledger-1', ledgerType: 'HOLD' },
+        at: '2026-12-18T10:00:00.000Z',
+      },
+      {
+        id: 'audit-2',
+        actor: 'U1',
+        action: 'CHARGE_PAYMENT',
+        entityType: 'Payment',
+        entityId: 'payment-1',
+        reason: 'Biller confirmed',
+        at: '2026-12-18T10:00:00.000Z',
+      },
     ]);
-    expect(history.every((entry) => entry.entityType === 'PAYMENT')).toBe(true);
+    expect(
+      await query.findByEntity({ entityType: 'Payment', entityId: 'missing' }),
+    ).toEqual([]);
   });
 });

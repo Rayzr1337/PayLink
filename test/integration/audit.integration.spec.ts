@@ -60,22 +60,31 @@ describeDb('Audit module — PostgreSQL integration', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       actorUserId: actorId,
+      what: 'VERIFY_CUSTOMER',
       why: 'Documents checked',
       entityType: 'USER',
       entityId: '22222222-2222-4222-8222-222222222222',
       ledgerEntryId: null,
+      details: { previousLevel: 'BASIC', newLevel: 'VERIFIED' },
     });
-    expect(rows[0].what.startsWith('VERIFY_CUSTOMER | details=')).toBe(true);
     expect(rows[0].whenUtc.toISOString()).toBe(when.toISOString());
 
-    const history = await query.findByEntity(
-      'USER',
-      '22222222-2222-4222-8222-222222222222',
-    );
-    expect(history[0].details).toEqual({
-      previousLevel: 'BASIC',
-      newLevel: 'VERIFIED',
+    const history = await query.findByEntity({
+      entityType: 'USER',
+      entityId: '22222222-2222-4222-8222-222222222222',
     });
+    expect(history).toEqual([
+      {
+        id: rows[0].auditLogId,
+        actor: actorId,
+        action: 'VERIFY_CUSTOMER',
+        entityType: 'USER',
+        entityId: '22222222-2222-4222-8222-222222222222',
+        reason: 'Documents checked',
+        details: { previousLevel: 'BASIC', newLevel: 'VERIFIED' },
+        at: when.toISOString(),
+      },
+    ]);
   });
 
   it('rejects the write when the actor does not exist (database failure handling)', async () => {
@@ -85,7 +94,7 @@ describeDb('Audit module — PostgreSQL integration', () => {
       service.record({
         actor: '99999999-9999-4999-8999-999999999999',
         action: 'TOP_UP_WALLET',
-        entityType: 'WALLET',
+        entityType: 'Wallet',
         entityId: 'wallet-1',
         reason: 'Top up',
       }),
@@ -103,20 +112,23 @@ describeDb('Audit module — PostgreSQL integration', () => {
     await service.record({
       actor: actorId,
       action: 'HOLD_FUNDS',
-      entityType: 'PAYMENT',
+      entityType: 'Payment',
       entityId: 'payment-1',
       reason: 'Payment initiated',
     });
     await service.record({
       actor: actorId,
       action: 'CHARGE_PAYMENT',
-      entityType: 'PAYMENT',
+      entityType: 'Payment',
       entityId: 'payment-1',
       reason: 'Biller confirmed',
     });
 
-    const history = await query.findByPayment('payment-1');
-    expect(history.map((entry) => entry.what)).toEqual([
+    const history = await query.findByEntity({
+      entityType: 'Payment',
+      entityId: 'payment-1',
+    });
+    expect(history.map((entry) => entry.action)).toEqual([
       'HOLD_FUNDS',
       'CHARGE_PAYMENT',
     ]);
