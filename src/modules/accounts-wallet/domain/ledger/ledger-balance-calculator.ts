@@ -1,3 +1,4 @@
+import { Money } from '../../../../shared/money';
 import {
   getLedgerEntryEffect,
   LedgerEntryType,
@@ -14,39 +15,25 @@ export interface WalletBalances {
 }
 
 /**
- * Converts a positive monetary amount into integer cents.
+ * Converts a positive monetary amount into Money.
  * Rejects invalid, zero, negative, or more-than-two-decimal amounts.
  */
-function toCents(amount: string): bigint {
+function toMoney(amount: string): Money {
   if (!/^\d+(\.\d{1,2})?$/.test(amount)) {
     throw new Error(`Invalid ledger amount: ${amount}`);
   }
 
-  const [whole, fraction = ''] = amount.split('.');
-  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+  const value = Money.of(amount);
 
-  if (cents <= 0n) {
+  if (value.equals(Money.zero())) {
     throw new Error('Ledger amounts must be greater than zero.');
   }
 
-  return cents;
+  return value;
 }
 
 /**
- * Formats integer cents as a decimal monetary string.
- */
-function fromCents(cents: bigint): string {
-  const sign = cents < 0n ? '-' : '';
-  const absolute = cents < 0n ? -cents : cents;
-
-  const whole = absolute / 100n;
-  const fraction = (absolute % 100n).toString().padStart(2, '0');
-
-  return `${sign}${whole}.${fraction}`;
-}
-
-/**
- * Calculates wallet balances from immutable ledger entries.
+ * Calculates wallet balances from immutable ledger entries using exact Money.
  *
  * All amounts stored in the ledger are positive.
  * Entry types determine their effects on available and held balances.
@@ -54,27 +41,36 @@ function fromCents(cents: bigint): string {
 export function calculateWalletBalances(
   entries: readonly LedgerEntryForCalculation[],
 ): WalletBalances {
-  let available = 0n;
-  let held = 0n;
+  let available = Money.zero();
+  let held = Money.zero();
 
   for (const entry of entries) {
     const effect = getLedgerEntryEffect(entry.type);
-    const amount = toCents(entry.amount);
+    const amount = toMoney(entry.amount);
 
-    available += BigInt(effect.available) * amount;
-    held += BigInt(effect.held) * amount;
+    if (effect.available === 1) {
+      available = available.add(amount);
+    } else if (effect.available === -1) {
+      available = available.subtract(amount);
+    }
+
+    if (effect.held === 1) {
+      held = held.add(amount);
+    } else if (effect.held === -1) {
+      held = held.subtract(amount);
+    }
   }
 
-  if (available < 0n) {
+  if (available.isNegative()) {
     throw new Error('Ledger produces a negative available balance.');
   }
 
-  if (held < 0n) {
+  if (held.isNegative()) {
     throw new Error('Ledger produces a negative held balance.');
   }
 
   return {
-    availableBalance: fromCents(available),
-    heldBalance: fromCents(held),
+    availableBalance: available.toString(),
+    heldBalance: held.toString(),
   };
 }
