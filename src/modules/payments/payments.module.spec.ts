@@ -1,21 +1,14 @@
 import { MODULE_METADATA } from '@nestjs/common/constants';
-import { EVENT_BUS_PORT } from '../../shared/ports';
+import { EventBusModule } from '../../shared/event-bus.module';
 import { PaymentsModule } from './payments.module';
 
 describe('PaymentsModule', () => {
   it('resolves the event bus through the configurable adapter factory', () => {
-    const providers = Reflect.getMetadata(
-      MODULE_METADATA.PROVIDERS,
+    const imports = Reflect.getMetadata(
+      MODULE_METADATA.IMPORTS,
       PaymentsModule,
-    ) as Array<{
-      provide?: unknown;
-      useClass?: unknown;
-      useFactory?: () => unknown;
-    }>;
+    ) as unknown[];
 
-    expect(
-      typeof providers.find((provider) => provider.provide === EVENT_BUS_PORT)
-        ?.useFactory,
-    ).toBe('function');
+    expect(imports).toContain(EventBusModule);
   });
 });

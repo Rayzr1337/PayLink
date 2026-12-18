@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { NotFoundError } from '../../../shared/errors';
 import type { Money } from '../../../shared/money';
-import type { CatalogPort } from '../../../shared/ports';
+import type {
+  BillerLookupPort,
+  CatalogPort,
+} from '../../../shared/ports';
 import { billerCodeFromName } from './biller-code';
 import {
   BILLER_CATALOG_REPOSITORY,
@@ -31,7 +34,7 @@ export interface BillerServiceListItem {
 }
 
 @Injectable()
-export class BillerCatalogService implements CatalogPort {
+export class BillerCatalogService implements CatalogPort, BillerLookupPort {
   constructor(
     @Inject(BILLER_CATALOG_REPOSITORY)
     private readonly repository: BillerCatalogRepository,
@@ -61,6 +64,17 @@ export class BillerCatalogService implements CatalogPort {
       code: billerCodeFromName(biller.name),
       active: biller.active,
     }));
+  }
+
+  async findIdByCode(billerCode: string): Promise<string> {
+    const normalizedCode = billerCode.trim().toUpperCase();
+    const biller = (await this.repository.findAllBillers()).find(
+      (candidate) => billerCodeFromName(candidate.name) === normalizedCode,
+    );
+    if (!biller) {
+      throw new NotFoundError(`Biller not found: ${billerCode}`);
+    }
+    return biller.billerId;
   }
 
   async listServicesByBiller(

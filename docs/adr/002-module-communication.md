@@ -4,12 +4,9 @@ Status: Accepted | Date: 2026-12-17 | Deciders: Eyad Ahmed (architecture lead), 
 
 ## Context
 
-The payment flow mixes two kinds of communication:
+The payment flow mixes synchronous cross-module calls with asynchronous reactions. Catalog, fees, fraud, wallet, commission, payment lookup, biller gateway, and audit operations use ports; notifications subscribe to payment events. Reconciliation currently processes settlement uploads through its API and publishes `SettlementFileReceived`, but the repository has no consumer for that event.
 
-1. Synchronous calls that must finish inside the payment transaction or before the next step: check catalog service, calculate fee and limits, run fraud rules, hold funds, charge, credit fee income and commission, release holds, refund, and write audit and status history rows.
-2. Asynchronous reactions that must not change the payment result: sending SMS/push/email notifications, and processing settlement files during reconciliation.
-
-The Phase 2 plan (Part B4 and B7) defines ports in `src/shared/ports`, an `EventBusPort`, and domain events (`PaymentCompleted`, `PaymentFailed`, `PaymentRefunded`, `SettlementFileReceived`). This foundation branch has not implemented the ports or buses yet; this ADR fixes the communication approach those modules must follow.
+The shared contracts include `EventBusPort` and the domain events `PaymentCompleted`, `PaymentFailed`, `PaymentRefunded`, and `SettlementFileReceived`. Both in-process and RabbitMQ event buses are implemented. The app can select the driver by configuration, and an optional worker process hosts the existing Notifications subscriber.
 
 ## Options considered
 
@@ -48,19 +45,19 @@ Trade-offs:
 
 ## Decision
 
-Use a **hybrid approach with direct ports for synchronous, transactional operations and events for asynchronous reactions**, hiding event delivery behind `EventBusPort`:
+Use a **hybrid approach with direct ports for synchronous operations and events for asynchronous reactions**, hiding event delivery behind `EventBusPort`:
 
-- Synchronous ports: `WalletPort`, `CatalogPort`, `FeePort`, `FraudPort`, `PaymentQueryPort`, `BillerGatewayPort`, `PaymentResultPort`, and `AuditPort`.
-- Asynchronous events: publish `PaymentCompleted`, `PaymentFailed`, `PaymentRefunded`, and `SettlementFileReceived` only after the related state change is committed.
-- Implement `InProcessEventBus` first so all modules develop and test against `EventBusPort` without a broker.
-- Then add `BrokerEventBus` on RabbitMQ as a Docker Compose service and a separate `src/worker.ts` container hosting the Notifications and Reconciliation consumers. Selection is by configuration; module code does not change.
-- Consumers must be idempotent because a broker can deliver an event more than once, and a notification failure must never change payment state.
+- Keep synchronous module calls behind ports, including `WalletPort`, `CatalogPort`, `FeePort`, `FraudPort`, `PaymentQueryPort`, `BillerGatewayPort`, `PaymentResultPort`, and `AuditPort`. Payment status/history, wallet ledger movements, and audit writes use the shared database transaction where supported; biller network calls stay outside it.
+- Publish payment and settlement events after their related database changes commit. Event amounts remain decimal strings.
+- Keep `InProcessEventBus` as the default for local/test runs. `EVENT_BUS_DRIVER=rabbitmq` selects the RabbitMQ adapter; Compose provides the broker and an optional `worker` profile.
+- RabbitMQ uses a durable topic exchange, persistent publisher-confirmed messages, stable named durable queues, manual acknowledgements after handler success, bounded redelivery, and dead-letter queues. Consumers must be idempotent because delivery is at least once.
+- The worker currently hosts the real Notifications subscriber only. Reconciliation is imported by the app and publishes `SettlementFileReceived`, but no consumer is implemented because the module has no event-consumer contract. Do not add a placeholder consumer or claim settlement-event processing.
 - Callback and retry idempotency remains in Payment Processing (`PaymentResultPort`), not in the transport.
 
 ## Consequences
 
-- Money operations keep immediate results and one database transaction; notification failures cannot roll back or block a completed payment.
-- In the `InProcessEventBus` phase, notifications are best-effort if the process dies after commit. The broker phase removes that durability gap; until then, notification rows are created by consumers and the limitation is accepted for local development.
-- Adding the broker requires configuration, a worker Dockerfile/process, and duplicate-delivery tests. Because modules already depend on `EventBusPort`, the change is contained in shared infrastructure and the worker entrypoint.
-- Synchronous cross-module calls still create runtime coupling, so ports must have fakes in `src/shared/testing` and timeouts/error mapping at external boundaries.
+- Notification handlers cannot change a committed payment result. The in-process bus is best-effort across process crashes; RabbitMQ provides durable delivery after the broker accepts the message.
+- There is no transactional outbox. A process crash after a database commit but before event publication can still lose the event, even in RabbitMQ mode. Publisher confirms do not close this database-commit/publish gap.
+- The optional worker requires RabbitMQ mode and runs only the Notifications subscriber. Settlement-event handling remains unimplemented; Reconciliation's API flow is separate and must not be described as a broker consumer.
+- Synchronous cross-module calls still create runtime coupling, so ports need test fakes and external boundaries need timeouts/error mapping.
 - Event payloads carry IDs and amounts/reasons needed by consumers; schema or event changes must be recorded in `docs/CONTRACTS.md` before another module relies on them.

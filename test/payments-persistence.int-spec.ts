@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { type INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { PrismaTransactionRunner } from '../src/modules/accounts-wallet/infrastructure/prisma-transaction.runner';
 import { PrismaPaymentRepository } from '../src/modules/payments/infrastructure/prisma-payment.repository';
+import { PrismaPaymentQuery } from '../src/modules/payments/infrastructure/prisma-payment-query';
 import { PaymentService } from '../src/modules/payments/application/payment-service';
 import { Payment } from '../src/modules/payments/domain/payment';
 import {
@@ -18,11 +23,13 @@ import {
 import { InProcessEventBus } from '../src/shared/event-bus';
 import { Money } from '../src/shared/money';
 import { PaymentStatus } from '../src/modules/payments/domain/payment-status';
+import { CallbacksController } from '../src/modules/biller-integration/api/callbacks.controller';
 import {
   DuplicatePaymentError,
   ConcurrentTransitionError,
   RefundRequestConflictError,
 } from '../src/modules/payments/application/payment-repository';
+import { PAYMENT_RESULT_PORT } from '../src/shared/ports';
 
 const ELECTRICITY_SERVICE_ID = '00000000-0000-4000-8000-000000000031';
 const DAY_START = new Date('2026-12-18T00:00:00.000Z');
@@ -48,6 +55,7 @@ describe('Payments persistence (PostgreSQL)', () => {
     await prisma.$connect();
     createdUsers = [];
   });
+
 
   afterAll(async () => {
     await prisma.$disconnect();
@@ -150,6 +158,53 @@ describe('Payments persistence (PostgreSQL)', () => {
     expect(stored?.history[0].reason).toBe('Funds held');
     expect(stored?.history[1].reason).toBe('Sent to biller');
     expect(stored?.pendingHistory).toHaveLength(0);
+  });
+
+  it('looks up only UNKNOWN payments within the requested UTC day', async () => {
+    const userId = await createTestUser();
+    const repository = new PrismaPaymentRepository(prisma);
+    const matching = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP01',
+      status: PaymentStatus.UNKNOWN,
+    });
+    const nextDay = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP02',
+      idempotencyKey: 'idem-lookup-2',
+      requestHash: 'hash-lookup-2',
+      status: PaymentStatus.UNKNOWN,
+    });
+    const completed = makePayment(userId, {
+      reference: 'PL-20261218-LOOKUP03',
+      idempotencyKey: 'idem-lookup-3',
+      requestHash: 'hash-lookup-3',
+      status: PaymentStatus.COMPLETED,
+    });
+
+    await repository.create(matching);
+    await repository.create(nextDay);
+    await repository.create(completed);
+    await prisma.payment.update({
+      where: { paymentId: matching.id },
+      data: { createdAtUtc: new Date('2026-12-18T23:59:59.999Z') },
+    });
+    await prisma.payment.update({
+      where: { paymentId: nextDay.id },
+      data: { createdAtUtc: new Date('2026-12-19T00:00:00.000Z') },
+    });
+    await prisma.payment.update({
+      where: { paymentId: completed.id },
+      data: { createdAtUtc: new Date('2026-12-18T12:00:00.000Z') },
+    });
+
+    const query = new PrismaPaymentQuery(repository);
+    const unknownPayments = await query.listUnknownByBillerAndDate(
+      'ELECTROCO',
+      '2026-12-18',
+    );
+
+    expect(unknownPayments).toEqual([
+      { reference: matching.reference, billAmount: matching.billAmount },
+    ]);
   });
 
   it('persists one refund request and compare-and-sets approval', async () => {
@@ -405,5 +460,87 @@ describe('Payments persistence (PostgreSQL)', () => {
 
     const charges = wallet.entries.filter((entry) => entry.type === 'CHARGE');
     expect(charges).toHaveLength(1);
+  });
+
+  it('TopUpNet duplicate callback reaches PaymentService and applies effects once', async () => {
+    const userId = await createTestUser();
+    const wallet = new InMemoryWallet();
+    await wallet.topUp({
+      userId,
+      amount: Money.of('1000.00'),
+      source: 'CARD',
+      actorId: userId,
+      idempotencyKey: 'topup-callback-duplicate',
+    });
+
+    const catalog = new FakeCatalog([
+      serviceDefinition({ billerCode: 'TOPUPNET', requiredFields: [] }),
+    ]);
+    const fee = new FakeFee();
+    const fraud = new FakeFraud();
+    const biller = new FakeBillerGateway({
+      defaultPayResult: { outcome: 'ACCEPTED_ASYNC' },
+    });
+    const commission = new FakeCommission();
+    const audit = new InMemoryAudit();
+    const clock = new FixedClock(new Date('2026-12-18T10:00:00.000Z'));
+    const eventBus = new InProcessEventBus();
+    const repository = new PrismaPaymentRepository(prisma);
+    const paymentService = new PaymentService(
+      repository,
+      catalog,
+      fee,
+      fraud,
+      wallet,
+      biller,
+      commission,
+      eventBus,
+      audit,
+      clock,
+      wallet,
+      audit,
+      new PrismaTransactionRunner(prisma),
+    );
+    const payment = await paymentService.pay({
+      userId,
+      serviceId: ELECTRICITY_SERVICE_ID,
+      customerInputs: {},
+      billAmount: Money.of('100.00'),
+      channel: 'APP',
+      idempotencyKey: 'topup-callback-payment',
+    });
+    expect(payment.status).toBe(PaymentStatus.SENT_TO_BILLER);
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [CallbacksController],
+      providers: [
+        { provide: PAYMENT_RESULT_PORT, useValue: paymentService },
+      ],
+    }).compile();
+    const app = moduleRef.createNestApplication<INestApplication<App>>();
+    await app.init();
+
+    const callback = () =>
+      request(app.getHttpServer())
+        .post('/callbacks/topupnet')
+        .send({ reference: payment.reference, status: 'success' });
+    const first = await callback().expect(200);
+    const duplicate = await callback().expect(200);
+
+    expect(first.body).toMatchObject({ status: 'APPLIED' });
+    expect(duplicate.body).toMatchObject({ status: 'IGNORED_DUPLICATE' });
+    expect(
+      wallet.entries.filter((entry) => entry.type === 'CHARGE'),
+    ).toHaveLength(1);
+    expect(
+      audit.entries.filter(
+        (entry) => entry.action === 'DUPLICATE_RESULT_IGNORED',
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await repository.findByReference(payment.reference))?.status,
+    ).toBe(PaymentStatus.COMPLETED);
+
+    await app.close();
   });
 });

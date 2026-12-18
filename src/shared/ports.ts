@@ -83,6 +83,30 @@ export interface PaymentQueryPort {
   sumSpentToday(userId: string, utcDayStart: Date): Promise<Money>;
 }
 
+export interface PaymentLookupRecord {
+  readonly reference: string;
+  readonly billerCode: string;
+  readonly billAmount: Money;
+  readonly status: string;
+}
+
+export interface UnknownPaymentRecord {
+  readonly reference: string;
+  readonly billAmount: Money;
+}
+
+export interface PaymentLookupPort {
+  findByReference(reference: string): Promise<PaymentLookupRecord | null>;
+  listUnknownByBillerAndDate(
+    billerCode: string,
+    date: string,
+  ): Promise<UnknownPaymentRecord[]>;
+}
+
+export interface BillerLookupPort {
+  findIdByCode(billerCode: string): Promise<string>;
+}
+
 export interface BillerGatewayPort {
   inquiry(input: {
     billerCode: string;
@@ -170,6 +194,8 @@ export const CATALOG_PORT = Symbol('CATALOG_PORT');
 export const FEE_PORT = Symbol('FEE_PORT');
 export const FRAUD_PORT = Symbol('FRAUD_PORT');
 export const PAYMENT_QUERY_PORT = Symbol('PAYMENT_QUERY_PORT');
+export const PAYMENT_LOOKUP_PORT = Symbol('PAYMENT_LOOKUP_PORT');
+export const BILLER_LOOKUP_PORT = Symbol('BILLER_LOOKUP_PORT');
 export const BILLER_GATEWAY_PORT = Symbol('BILLER_GATEWAY_PORT');
 export const PAYMENT_RESULT_PORT = Symbol('PAYMENT_RESULT_PORT');
 export const AUDIT_PORT = Symbol('AUDIT_PORT');

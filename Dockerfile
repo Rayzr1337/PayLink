@@ -13,6 +13,8 @@ COPY package*.json ./
 RUN npm ci
 COPY prisma ./prisma
 COPY prisma7.config.ts ./
+COPY tsconfig.json ./
+COPY --from=build /app/generated ./generated
 CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
 
 FROM node:24-alpine

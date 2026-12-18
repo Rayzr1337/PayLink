@@ -554,3 +554,15 @@ Money correctness is the main risk because PayLink holds customers' money. A dup
     **Reason:** The requirements mandate audit records for every money movement but do not specify how to handle audit-write failures.
 
 ---
+
+13. **Question:** Does "retried 3 times" for a failed SMS or email mean 3 delivery attempts in total, or 1 attempt plus 3 retries?
+
+   **Where it comes from:** Section 2.6 (notification retry), hard case 5, and FR-23.
+
+   **Options considered:** 3 attempts in total; 1 attempt plus 3 retries (4 attempts).
+
+   **Decision:** 3 attempts in total, then `UNDELIVERED` with attempt count 3.
+
+   **Reason:** FR-23 in the Phase 1 requirements pack already specifies 3 attempts, and both readings satisfy hard case 5 (the SMS is retried, then marked undelivered). The delay between attempts is configurable.
+
+---

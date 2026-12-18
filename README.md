@@ -11,7 +11,11 @@ Requires Docker.
 ```bash
 git clone <repo-url>
 cd paylink
-docker compose up --build
+docker compose up --build -d
+
+# Add the deterministic development users, wallets, billers, services and fees.
+docker compose run --rm --no-deps \
+  --entrypoint npx migrate prisma db seed
 ```
 
 Check it is running:
@@ -30,12 +34,35 @@ Requires Node 24.9 or newer.
 npm ci
 npm run lint
 npm test
+npm run test:int
 npm run build
 ```
+
+`npm run test:int` requires `TEST_DATABASE_URL` to point to a dedicated PostgreSQL test database; the integration suite clears and recreates test records. Do not point it at development or production data. Create a test database once (the command refuses to overwrite an existing database), migrate it, then run the suite:
+
+```bash
+docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" paylink_test'
+export TEST_DATABASE_URL='postgresql://paylink:change-me@localhost:5432/paylink_test?schema=public'
+DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy
+npm run test:int
+```
+
+Set `TEST_DATABASE_URL` in `.env` to the same test database; adjust the example credentials to match your Compose configuration. `.env.example` shows the default Compose connection format. The Compose seed command is idempotent and does not reset or delete existing data.
+
+An optional notification worker can be enabled with RabbitMQ by setting `EVENT_BUS_DRIVER=rabbitmq` in `.env`, then running:
+
+```bash
+docker compose --profile worker up --build -d
+```
+
+The worker consumes notification events only. Reconciliation currently publishes settlement events but has no consumer.
 
 ## Documentation
 
 - [Requirements](docs/requirements.md)
+- [Demo guide](docs/demo.md)
+- [Release report](docs/final-report.md)
+- [Hard-case evidence](docs/hard-cases.md)
 - [Glossary](docs/glossary.md)
 - [Design diagrams](docs/design/)
 - [Prompt log](docs/prompt-log.md)

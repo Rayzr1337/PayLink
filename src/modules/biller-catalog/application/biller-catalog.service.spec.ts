@@ -78,4 +78,16 @@ describe('BillerCatalogService (CatalogPort)', () => {
       NotFoundError,
     );
   });
+
+  it('resolves a biller code to the owned biller ID', async () => {
+    await expect(createService().findIdByCode(' electroco ')).resolves.toBe(
+      'biller-electroco',
+    );
+  });
+
+  it('throws NotFoundError for an unknown biller code', async () => {
+    await expect(createService().findIdByCode('MISSING')).rejects.toThrow(
+      NotFoundError,
+    );
+  });
 });

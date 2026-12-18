@@ -44,6 +44,10 @@ export interface PaymentRepository {
   create(payment: Payment): Promise<void>;
   save(payment: Payment, expectedStatus: PaymentStatus): Promise<void>;
   findByReference(reference: string): Promise<Payment | null>;
+  listUnknownByBillerAndDate(
+    billerCode: string,
+    date: string,
+  ): Promise<Payment[]>;
   findByIdempotency(
     userId: string,
     key: string,

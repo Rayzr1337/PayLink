@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   BILLER_GATEWAY_PORT,
   PAYMENT_RESULT_PORT,
@@ -17,9 +17,8 @@ export class UnknownRetryService {
   constructor(
     @Inject(BILLER_GATEWAY_PORT)
     private readonly billerGateway: BillerGatewayPort,
-    @Optional()
     @Inject(PAYMENT_RESULT_PORT)
-    private readonly paymentResult: PaymentResultPort | undefined,
+    private readonly paymentResult: PaymentResultPort,
     @Inject(SCHEDULER_PORT)
     private readonly scheduler: SchedulerPort,
   ) {}
@@ -88,12 +87,6 @@ export class UnknownRetryService {
   private async applyResult(
     input: Parameters<PaymentResultPort['applyBillerResult']>[0],
   ): Promise<void> {
-    if (!this.paymentResult) {
-      this.logger.warn(
-        `PAYMENT_RESULT_PORT not wired yet; skipping applyBillerResult for ${input.reference}`,
-      );
-      return;
-    }
     await this.paymentResult.applyBillerResult(input);
   }
 }

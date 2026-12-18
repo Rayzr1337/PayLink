@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Inject,
   Logger,
-  Optional,
   Post,
 } from '@nestjs/common';
 import {
@@ -25,16 +24,19 @@ export class CallbacksController {
   private readonly logger = new Logger(CallbacksController.name);
 
   constructor(
-    @Optional()
     @Inject(PAYMENT_RESULT_PORT)
-    private readonly paymentResult?: PaymentResultPort,
+    private readonly paymentResult: PaymentResultPort,
   ) {}
 
   @Post('topupnet')
   @HttpCode(HttpStatus.OK)
   async handleTopUpNetCallback(
     @Body() body: TopUpNetCallbackBody,
-  ): Promise<{ received: true; outcome: 'CONFIRMED' | 'REFUSED'; status: string }> {
+  ): Promise<{
+    received: true;
+    outcome: 'CONFIRMED' | 'REFUSED';
+    status: 'APPLIED' | 'IGNORED_DUPLICATE';
+  }> {
     const reference =
       typeof body?.reference === 'string' ? body.reference.trim() : '';
     const status = typeof body?.status === 'string' ? body.status.trim() : '';
@@ -50,13 +52,6 @@ export class CallbacksController {
       typeof body.reason === 'string' && body.reason.trim().length > 0
         ? body.reason.trim()
         : undefined;
-
-    if (!this.paymentResult) {
-      this.logger.warn(
-        `PAYMENT_RESULT_PORT not wired yet; received TopUpNet callback for ${reference} (${outcome})`,
-      );
-      return { received: true, outcome, status: 'PORT_NOT_WIRED' };
-    }
 
     const applyStatus = await this.paymentResult.applyBillerResult({
       reference,

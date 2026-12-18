@@ -1,4 +1,4 @@
-import { Global, Module, type INestApplication } from '@nestjs/common';
+import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,7 +12,8 @@ import {
   type PaymentResultPort,
 } from '../../shared';
 import { BILLER_CONFIG } from '../../shared/config/biller.config';
-import { BillerIntegrationModule } from './biller-integration.module';
+import { BillerGatewayModule } from './biller-gateway.module';
+import { CallbacksController } from './api/callbacks.controller';
 
 class IntegrationPaymentResult implements PaymentResultPort {
   private readonly applied = new Set<string>();
@@ -58,15 +59,12 @@ describe('BillerIntegrationModule + MockBillers Integration', () => {
 
     paymentResult = new IntegrationPaymentResult();
 
-    @Global()
-    @Module({
-      providers: [{ provide: PAYMENT_RESULT_PORT, useValue: paymentResult }],
-      exports: [PAYMENT_RESULT_PORT],
-    })
-    class TestPaymentResultModule {}
-
     const moduleRef = await Test.createTestingModule({
-      imports: [TestPaymentResultModule, BillerIntegrationModule],
+      imports: [BillerGatewayModule],
+      controllers: [CallbacksController],
+      providers: [
+        { provide: PAYMENT_RESULT_PORT, useValue: paymentResult },
+      ],
     })
       .overrideProvider(BILLER_CONFIG)
       .useFactory({

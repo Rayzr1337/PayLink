@@ -1,10 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SystemClock } from '../../shared/clock';
-import { InProcessEventBus } from '../../shared/event-bus';
-import {
-  CLOCK_PORT,
-  EVENT_BUS_PORT,
-} from '../../shared/ports';
+import { EventBusModule } from '../../shared/event-bus.module';
+import { CLOCK_PORT } from '../../shared/ports';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { AuthGuard } from '../accounts-wallet/api/auth/auth.guard';
 import {
@@ -27,13 +24,12 @@ import {
 } from './domain/provider-ports';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, EventBusModule],
   providers: [
     { provide: USER_REPOSITORY, useClass: PrismaUserRepository },
     { provide: NOTIFICATION_REPOSITORY, useClass: PrismaNotificationRepository },
     { provide: SMS_PROVIDER_PORT, useClass: SmsProviderAdapter },
     { provide: PUSH_PROVIDER_PORT, useClass: PushProviderAdapter },
-    { provide: EVENT_BUS_PORT, useClass: InProcessEventBus },
     { provide: CLOCK_PORT, useClass: SystemClock },
     AuthGuard,
     NotificationService,

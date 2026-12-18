@@ -14,7 +14,7 @@ import type {
 export type WalletEntryType =
   | 'TOP_UP'
   | 'HOLD'
-  | 'RELEASE_HOLD'
+  | 'HOLD_RELEASE'
   | 'CHARGE'
   | 'FEE_INCOME'
   | 'COMMISSION'
@@ -104,7 +104,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
   }
 
   async releaseHold(paymentId: string): Promise<void> {
-    if (this.findPaymentEntry(paymentId, 'RELEASE_HOLD')) {
+    if (this.findPaymentEntry(paymentId, 'HOLD_RELEASE')) {
       return;
     }
 
@@ -119,7 +119,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
     }
 
     this.record({
-      type: 'RELEASE_HOLD',
+      type: 'HOLD_RELEASE',
       userId: hold.userId,
       paymentId,
       amount: hold.amount,
@@ -135,7 +135,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
     if (!hold) {
       throw new NotFoundError(`No hold found for payment ${paymentId}`);
     }
-    if (this.findPaymentEntry(paymentId, 'RELEASE_HOLD')) {
+    if (this.findPaymentEntry(paymentId, 'HOLD_RELEASE')) {
       throw new InvalidTransitionError(
         `Payment ${paymentId} hold has been released`,
       );
@@ -255,7 +255,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
           available = available.subtract(entry.amount);
           held = held.add(entry.amount);
           break;
-        case 'RELEASE_HOLD':
+        case 'HOLD_RELEASE':
           available = available.add(entry.amount);
           held = held.subtract(entry.amount);
           break;
@@ -323,7 +323,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
       case 'HOLD':
         return Money.zero().subtract(entry.amount);
       case 'TOP_UP':
-      case 'RELEASE_HOLD':
+      case 'HOLD_RELEASE':
       case 'FEE_INCOME':
       case 'COMMISSION':
       case 'REFUND':
@@ -337,7 +337,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
     switch (entry.type) {
       case 'HOLD':
         return entry.amount;
-      case 'RELEASE_HOLD':
+      case 'HOLD_RELEASE':
       case 'CHARGE':
         return Money.zero().subtract(entry.amount);
       case 'TOP_UP':

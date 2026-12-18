@@ -150,7 +150,7 @@ describe('InMemoryWallet', () => {
     const availableFromEntries = userEntries.reduce((total, entry) => {
       if (
         entry.type === 'TOP_UP' ||
-        entry.type === 'RELEASE_HOLD' ||
+        entry.type === 'HOLD_RELEASE' ||
         entry.type === 'REFUND'
       ) {
         return total.add(entry.amount);
@@ -166,7 +166,7 @@ describe('InMemoryWallet', () => {
         return total.add(entry.amount);
       }
       if (
-        entry.type === 'RELEASE_HOLD' ||
+        entry.type === 'HOLD_RELEASE' ||
         entry.type === 'CHARGE'
       ) {
         return total.subtract(entry.amount);
@@ -183,7 +183,7 @@ describe('InMemoryWallet', () => {
       'TOP_UP',
       'HOLD',
       'HOLD',
-      'RELEASE_HOLD',
+      'HOLD_RELEASE',
       'CHARGE',
       'REFUND',
     ]);
@@ -191,7 +191,7 @@ describe('InMemoryWallet', () => {
       'TOP_UP',
       'HOLD',
       'HOLD',
-      'RELEASE_HOLD',
+      'HOLD_RELEASE',
       'CHARGE',
       'FEE_INCOME',
       'COMMISSION',
@@ -337,7 +337,7 @@ describe('InMemoryWallet', () => {
     const paymentTwoEntries = await ledger.listEntriesByPayment('payment-2');
     expect(paymentTwoEntries.map((entry) => entry.type)).toEqual([
       'HOLD',
-      'RELEASE_HOLD',
+      'HOLD_RELEASE',
     ]);
     expect(paymentTwoEntries.map((entry) => entry.availableDelta)).toEqual([
       '-25.00',

@@ -126,6 +126,34 @@ export class PrismaPaymentRepository implements PaymentRepository {
     return toDomain(row);
   }
 
+  async listUnknownByBillerAndDate(
+    billerCode: string,
+    date: string,
+  ): Promise<Payment[]> {
+    const startAtUtc = new Date(`${date}T00:00:00.000Z`);
+    if (
+      Number.isNaN(startAtUtc.getTime()) ||
+      startAtUtc.toISOString().slice(0, 10) !== date
+    ) {
+      throw new RangeError(`Invalid UTC date: ${date}`);
+    }
+    const endAtUtc = new Date(startAtUtc.getTime() + 24 * 60 * 60 * 1000);
+    const rows = await this.prisma.payment.findMany({
+      where: {
+        billerCode,
+        status: 'UNKNOWN',
+        createdAtUtc: { gte: startAtUtc, lt: endAtUtc },
+      },
+      orderBy: [{ createdAtUtc: 'asc' }, { paymentId: 'asc' }],
+      include: {
+        statusHistory: {
+          orderBy: [{ changedAtUtc: 'asc' }, { paymentStatusHistoryId: 'asc' }],
+        },
+      },
+    });
+    return rows.map(toDomain);
+  }
+
   async findByIdempotency(
     userId: string,
     key: string,

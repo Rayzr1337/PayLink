@@ -366,7 +366,7 @@ describe('PaymentService.pay', () => {
     );
     const pending = await fixture.repository.findByIdempotency('user-1', 'key-1');
     expect(pending?.status).toBe(PaymentStatus.SENT_TO_BILLER);
-    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(0);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'HOLD_RELEASE')).toHaveLength(0);
     expect((await fixture.wallet.getBalances('user-1')).held.toString()).toBe('102.50');
 
     failingRelease.mockRestore();
@@ -375,7 +375,7 @@ describe('PaymentService.pay', () => {
       outcome: 'REFUSED',
       source: 'RETRY',
     });
-    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(1);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'HOLD_RELEASE')).toHaveLength(1);
     expect(
       (await fixture.repository.findByReference(pending!.reference))?.status,
     ).toBe(PaymentStatus.REFUNDED);
@@ -644,7 +644,7 @@ describe('PaymentService.pay', () => {
     expect(fixture.wallet.entries.map((entry) => entry.type)).toEqual([
       'TOP_UP',
       'HOLD',
-      'RELEASE_HOLD',
+      'HOLD_RELEASE',
     ]);
     const balances = await fixture.wallet.getBalances('user-1');
     expect(balances.available.toString()).toBe('1000.00');
@@ -944,7 +944,7 @@ describe('PaymentService.applyBillerResult', () => {
       fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE'),
     ).toHaveLength(1);
     expect(
-      fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD'),
+      fixture.wallet.entries.filter((entry) => entry.type === 'HOLD_RELEASE'),
     ).toHaveLength(0);
     const balances = await fixture.wallet.getBalances('user-1');
     expect(balances.available.toString()).toBe('897.50');
@@ -989,7 +989,7 @@ describe('PaymentService.applyBillerResult', () => {
       fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE'),
     ).toHaveLength(0);
     expect(
-      fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD'),
+      fixture.wallet.entries.filter((entry) => entry.type === 'HOLD_RELEASE'),
     ).toHaveLength(1);
     const balances = await fixture.wallet.getBalances('user-1');
     expect(balances.available.toString()).toBe('1000.00');
@@ -1088,7 +1088,7 @@ describe('PaymentService.applyBillerResult', () => {
       fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE'),
     ).toHaveLength(1);
     expect(
-      fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD'),
+      fixture.wallet.entries.filter((entry) => entry.type === 'HOLD_RELEASE'),
     ).toHaveLength(0);
     expect(
       fixture.wallet.entries.filter((entry) => entry.type === 'FEE_INCOME'),

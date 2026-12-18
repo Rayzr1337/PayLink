@@ -5,6 +5,7 @@ import {
 } from '../../shared/config/business-rules';
 import { FEE_PORT } from '../../shared/ports';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { AuditModule } from '../audit/audit.module';
 import { AdminFeesController } from './api/admin-fees.controller';
 import { AdminFeesService } from './api/admin-fees.service';
 import { AdminRoleGuard } from './api/admin-role.guard';
@@ -14,7 +15,7 @@ import { FeesService } from './application/fees.service';
 import { PrismaFeeRuleRepository } from './infrastructure/prisma-fee-rule.repository';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, AuditModule],
   controllers: [AdminFeesController],
   providers: [
     {
