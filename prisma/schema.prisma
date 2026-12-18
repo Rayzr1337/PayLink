@@ -158,6 +158,9 @@ model Payment {
   serviceFee      Decimal        @db.Decimal(18, 2)
   totalAmount     Decimal        @db.Decimal(18, 2)
   failureReason   String?
+  requestHash     String
+  billerReference String?
+  billerCode      String
   createdAtUtc    DateTime       @default(now()) @db.Timestamptz(6)
 
   customer                  User                       @relation("CustomerPayments", fields: [userId], references: [userId], onDelete: Restrict)
