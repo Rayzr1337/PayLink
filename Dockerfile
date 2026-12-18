@@ -7,6 +7,14 @@ RUN DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public" n
 RUN npm run build
 RUN npm prune --omit=dev
 
+FROM node:24-alpine AS migrate
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY prisma ./prisma
+COPY prisma7.config.ts ./
+CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
+
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production

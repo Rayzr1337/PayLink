@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # Restore the images tagged before the failed deploy and recreate containers
 # without rebuilding. Used automatically by the main deploy job when /health
 # fails, and can be run manually (see docs/deploy.md).
-images=(paylink-app paylink-mock-billers paylink-worker)
+images=(paylink-app paylink-mock-billers paylink-migrate)
 
 restored=0
 for image in "${images[@]}"; do

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Tag the currently deployed image of each stack image as :previous before a
 # deploy builds new :latest images. Rollback restores :previous -> :latest.
-images=(paylink-app paylink-mock-billers paylink-worker)
+images=(paylink-app paylink-mock-billers paylink-migrate)
 
 found=0
 for image in "${images[@]}"; do
