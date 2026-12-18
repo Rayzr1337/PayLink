@@ -1,10 +1,15 @@
 import {
+  IdempotencyConflictError,
   InsufficientFundsError,
   InvalidTransitionError,
   NotFoundError,
 } from '../errors';
 import { Money } from '../money';
-import type { WalletPort } from '../ports';
+import type {
+  LedgerEntryView,
+  LedgerQueryPort,
+  WalletPort,
+} from '../ports';
 
 export type WalletEntryType =
   | 'TOP_UP'
@@ -26,12 +31,29 @@ export interface WalletEntry {
   readonly reason?: string;
 }
 
-export class InMemoryWallet implements WalletPort {
+interface StoredWalletEntry extends WalletEntry {
+  readonly id: string;
+  readonly walletId: string;
+  readonly idempotencyKey?: string;
+  readonly createdAt: Date;
+}
+
+type NewWalletEntry = Omit<
+  StoredWalletEntry,
+  'id' | 'walletId' | 'createdAt'
+>;
+
+export class InMemoryWallet implements WalletPort, LedgerQueryPort {
   private static readonly FEE_INCOME_USER_ID = 'platform:fee-income';
-  private readonly entryList: WalletEntry[] = [];
+  private readonly entryList: StoredWalletEntry[] = [];
+  private readonly topUpsByIdempotencyKey = new Map<
+    string,
+    StoredWalletEntry
+  >();
+  private entryCounter = 0;
 
   get entries(): WalletEntry[] {
-    return this.entryList.map((entry) => ({ ...entry }));
+    return this.entryList.map((entry) => this.toWalletEntry(entry));
   }
 
   async getBalances(
@@ -163,14 +185,34 @@ export class InMemoryWallet implements WalletPort {
     amount: Money;
     source: 'CARD' | 'AGENT_CASH';
     actorId: string;
+    idempotencyKey: string;
   }): Promise<void> {
-    this.record({
+    const key = this.topUpIdempotencyKey(input.userId, input.idempotencyKey);
+    const existing = this.topUpsByIdempotencyKey.get(key);
+    if (existing) {
+      if (!existing.amount.equals(input.amount)) {
+        throw new IdempotencyConflictError();
+      }
+      return;
+    }
+
+    const entry = this.record({
       type: 'TOP_UP',
       userId: input.userId,
       amount: input.amount,
       source: input.source,
       actorId: input.actorId,
+      idempotencyKey: input.idempotencyKey,
     });
+    this.topUpsByIdempotencyKey.set(key, entry);
+  }
+
+  async listEntriesByPayment(
+    paymentId: string,
+  ): Promise<LedgerEntryView[]> {
+    return this.entryList
+      .filter((entry) => entry.paymentId === paymentId)
+      .map((entry) => this.toLedgerEntryView(entry));
   }
 
   private calculateBalances(userId: string): {
@@ -209,14 +251,90 @@ export class InMemoryWallet implements WalletPort {
     return { available, held };
   }
 
-  private record(entry: WalletEntry): void {
-    this.entryList.push(entry);
+  private record(entry: NewWalletEntry): StoredWalletEntry {
+    this.entryCounter += 1;
+    const stored: StoredWalletEntry = {
+      ...entry,
+      id: `ledger-${this.entryCounter}`,
+      walletId: entry.userId,
+      createdAt: new Date(),
+    };
+    this.entryList.push(stored);
+    return stored;
+  }
+
+  private toWalletEntry(entry: StoredWalletEntry): WalletEntry {
+    return {
+      type: entry.type,
+      userId: entry.userId,
+      amount: entry.amount,
+      ...(entry.paymentId !== undefined
+        ? { paymentId: entry.paymentId }
+        : {}),
+      ...(entry.source !== undefined ? { source: entry.source } : {}),
+      ...(entry.actorId !== undefined ? { actorId: entry.actorId } : {}),
+      ...(entry.approvedBy !== undefined
+        ? { approvedBy: entry.approvedBy }
+        : {}),
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+    };
+  }
+
+  private topUpIdempotencyKey(
+    userId: string,
+    idempotencyKey: string,
+  ): string {
+    return `${userId}\u0000${idempotencyKey}`;
+  }
+
+  private toLedgerEntryView(entry: StoredWalletEntry): LedgerEntryView {
+    return {
+      id: entry.id,
+      walletId: entry.walletId,
+      type: entry.type,
+      availableDelta: this.availableDelta(entry).toString(),
+      heldDelta: this.heldDelta(entry).toString(),
+      ...(entry.paymentId !== undefined
+        ? { paymentId: entry.paymentId }
+        : {}),
+      createdAt: entry.createdAt.toISOString(),
+    };
+  }
+
+  private availableDelta(entry: StoredWalletEntry): Money {
+    switch (entry.type) {
+      case 'HOLD':
+        return Money.zero().subtract(entry.amount);
+      case 'TOP_UP':
+      case 'RELEASE_HOLD':
+      case 'FEE_INCOME':
+      case 'COMMISSION':
+      case 'REFUND':
+        return entry.amount;
+      case 'CHARGE':
+        return Money.zero();
+    }
+  }
+
+  private heldDelta(entry: StoredWalletEntry): Money {
+    switch (entry.type) {
+      case 'HOLD':
+        return entry.amount;
+      case 'RELEASE_HOLD':
+      case 'CHARGE':
+        return Money.zero().subtract(entry.amount);
+      case 'TOP_UP':
+      case 'FEE_INCOME':
+      case 'COMMISSION':
+      case 'REFUND':
+        return Money.zero();
+    }
   }
 
   private findPaymentEntry(
     paymentId: string,
     type: WalletEntryType,
-  ): WalletEntry | undefined {
+  ): StoredWalletEntry | undefined {
     return this.entryList.find(
       (entry) => entry.type === type && entry.paymentId === paymentId,
     );
