@@ -362,14 +362,27 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
       entityType: 'Wallet',
       entityId: customer.walletId,
     });
-    expect(auditViews[0].details).toEqual({
-      ledgerEntryId: entries[0].ledgerEntryId,
-      idempotencyKey: 'card-topup-1',
-    });
-    expect(auditViews[1].details).toEqual({
-      ledgerEntryId: entries[1].ledgerEntryId,
-      idempotencyKey: 'cash-topup-1',
-    });
+    expect(auditViews).toHaveLength(2);
+    const cardEntry = entries.find(
+      (entry) => entry.idempotencyKey === 'card-topup-1',
+    );
+    const cashEntry = entries.find(
+      (entry) => entry.idempotencyKey === 'cash-topup-1',
+    );
+    expect(cardEntry).toBeDefined();
+    expect(cashEntry).toBeDefined();
+    expect(auditViews.map((view) => view.details)).toEqual(
+      expect.arrayContaining([
+        {
+          ledgerEntryId: cardEntry!.ledgerEntryId,
+          idempotencyKey: 'card-topup-1',
+        },
+        {
+          ledgerEntryId: cashEntry!.ledgerEntryId,
+          idempotencyKey: 'cash-topup-1',
+        },
+      ]),
+    );
   });
 
   it('enforces actor permissions for top-ups and refunds', async () => {
