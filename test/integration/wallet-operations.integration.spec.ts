@@ -1,4 +1,4 @@
-import type { AuditPort } from '../../src/shared/ports';
+import type { AuditPort, LedgerQueryPort } from '../../src/shared/ports';
 import {
   ForbiddenError,
   IdempotencyConflictError,
@@ -29,6 +29,7 @@ const describeDb = testDatabaseUrl ? describe : describe.skip;
 describeDb('Wallet ledger operations — PostgreSQL integration', () => {
   let prisma: PrismaService;
   let wallet: WalletService;
+  let ledgerQuery: LedgerQueryPort;
   let auditQuery: AuditQueryService;
   let customer: TestUser;
   let otherCustomer: TestUser;
@@ -55,6 +56,7 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
     const runner = new PrismaTransactionRunner(prisma);
     const users = new PrismaUserRepository(prisma);
     const wallets = new PrismaWalletRepository(prisma);
+    ledgerQuery = wallets as unknown as LedgerQueryPort;
     wallet = new WalletService(users, wallets, runner, audit);
   });
 
@@ -650,5 +652,119 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
     expect(nullKeyEntries).toHaveLength(2);
     expect(nullKeyEntries.every((entry) => entry.type === 'HOLD')).toBe(true);
     expect(await prisma.ledgerEntry.count()).toBe(3);
+  });
+
+  it('lists payment ledger entries as string views with signed deltas', async () => {
+    await topUpCustomer('100.00');
+    const paymentId = await holdPayment('30.00');
+    await wallet.charge(paymentId);
+    await wallet.creditFeeIncome(paymentId, Money.of('2.50'));
+    await wallet.refund({
+      paymentId,
+      amount: Money.of('10.00'),
+      approvedBy: support.userId,
+      reason: 'Partial refund',
+    });
+
+    const views = await ledgerQuery.listEntriesByPayment(paymentId);
+
+    expect(views.map((view) => view.type).sort()).toEqual([
+      'CHARGE',
+      'FEE_INCOME',
+      'HOLD',
+      'REFUND',
+    ]);
+    const byType = Object.fromEntries(
+      views.map((view) => [view.type, view]),
+    );
+    expect(byType.HOLD).toMatchObject({
+      walletId: customer.walletId,
+      paymentId,
+      availableDelta: '-30.00',
+      heldDelta: '30.00',
+    });
+    expect(byType.CHARGE).toMatchObject({
+      walletId: customer.walletId,
+      paymentId,
+      availableDelta: '0.00',
+      heldDelta: '-30.00',
+    });
+    expect(byType.FEE_INCOME).toMatchObject({
+      walletId: system.walletId,
+      paymentId,
+      availableDelta: '2.50',
+      heldDelta: '0.00',
+    });
+    expect(byType.REFUND).toMatchObject({
+      walletId: customer.walletId,
+      paymentId,
+      availableDelta: '10.00',
+      heldDelta: '0.00',
+    });
+    for (const view of views) {
+      expect(typeof view.id).toBe('string');
+      expect(view.id.length).toBeGreaterThan(0);
+      expect(view.createdAt).toBe(new Date(view.createdAt).toISOString());
+    }
+    expect(
+      await ledgerQuery.listEntriesByPayment(
+        '99999999-9999-4999-8999-999999999999',
+      ),
+    ).toEqual([]);
+  });
+
+  it('orders payment ledger views by created time then id', async () => {
+    await topUpCustomer('100.00');
+    const paymentId = await createPaymentFixture(prisma, {
+      userId: customer.userId,
+      amount: '10.00',
+    });
+    const earlier = new Date('2026-12-18T10:00:01.000Z');
+    const later = new Date('2026-12-18T10:00:02.000Z');
+    await prisma.ledgerEntry.create({
+      data: {
+        ledgerEntryId: '00000000-0000-4000-8000-000000000202',
+        walletId: customer.walletId,
+        paymentId,
+        type: 'CHARGE',
+        amount: '10.00',
+        createdAtUtc: later,
+      },
+    });
+    await prisma.ledgerEntry.create({
+      data: {
+        ledgerEntryId: '00000000-0000-4000-8000-000000000201',
+        walletId: customer.walletId,
+        paymentId,
+        type: 'HOLD',
+        amount: '10.00',
+        createdAtUtc: later,
+      },
+    });
+    await prisma.ledgerEntry.create({
+      data: {
+        ledgerEntryId: '00000000-0000-4000-8000-000000000199',
+        walletId: customer.walletId,
+        paymentId,
+        type: 'REFUND',
+        amount: '10.00',
+        createdAtUtc: earlier,
+      },
+    });
+
+    const views = await ledgerQuery.listEntriesByPayment(paymentId);
+
+    expect(views.map((view) => view.id)).toEqual([
+      '00000000-0000-4000-8000-000000000199',
+      '00000000-0000-4000-8000-000000000201',
+      '00000000-0000-4000-8000-000000000202',
+    ]);
+    expect(views.map((view) => view.type)).toEqual([
+      'REFUND',
+      'HOLD',
+      'CHARGE',
+    ]);
+    expect(views[0].createdAt).toBe(earlier.toISOString());
+    expect(views[1].createdAt).toBe(later.toISOString());
   });
 });

@@ -4,6 +4,10 @@ import request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import {
+  AUDIT_QUERY_PORT,
+  LEDGER_QUERY_PORT,
+} from '../../src/shared/ports';
+import {
   createUserWithWallet,
   resetDatabase,
   type TestUser,
@@ -66,6 +70,11 @@ describeDb('Wallet API — PostgreSQL integration', () => {
       .set('Idempotency-Key', key)
       .send({ amount });
   }
+
+  it('provides the audit and ledger query ports', () => {
+    expect(app.get(AUDIT_QUERY_PORT)).toBeDefined();
+    expect(app.get(LEDGER_QUERY_PORT)).toBeDefined();
+  });
 
   it('requires authentication for wallet endpoints', async () => {
     await request(app.getHttpServer()).get('/wallet').expect(401);
