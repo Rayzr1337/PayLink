@@ -3,8 +3,12 @@ import {
   BUSINESS_RULES,
   type BusinessRules,
 } from '../../../shared/config/business-rules';
+import { NotFoundError } from '../../../shared/errors';
 import type { Money } from '../../../shared/money';
 import type { FeePort } from '../../../shared/ports';
+import { calculateCommission, calculateFee } from '../domain/fee-calculator';
+import { codeToBillerName } from './biller-code';
+import { buildFeeCalculationConfig } from './build-fee-calculation-config';
 import {
   FEE_RULE_REPOSITORY,
   type FeeRuleRepository,
@@ -19,23 +23,53 @@ export class FeesService implements FeePort {
     private readonly businessRules: BusinessRules,
   ) {}
 
-  async calculateFee(_input: {
+  async calculateFee(input: {
     billerCode: string;
     amount: Money;
     at: Date;
   }): Promise<Money> {
-    throw new Error('Not implemented');
+    const normalizedBillerCode = codeToBillerName(input.billerCode);
+    const rules =
+      await this.feeRuleRepository.findBillerRulesByBillerName(
+        normalizedBillerCode,
+      );
+    const config = buildFeeCalculationConfig(
+      normalizedBillerCode,
+      rules,
+      input.at,
+    );
+
+    return calculateFee(
+      {
+        billerCode: normalizedBillerCode,
+        amount: input.amount,
+        at: input.at,
+      },
+      config,
+    );
   }
 
-  async calculateCommission(_fee: Money): Promise<Money> {
-    throw new Error('Not implemented');
+  async calculateCommission(fee: Money): Promise<Money> {
+    return calculateCommission(fee, this.businessRules.commissionPercentage);
   }
 
-  async getLimits(_verificationLevel: 'BASIC' | 'VERIFIED'): Promise<{
+  async getLimits(verificationLevel: 'BASIC' | 'VERIFIED'): Promise<{
     daily: Money;
     minSingle: Money;
     maxSingle: Money;
   }> {
-    throw new Error('Not implemented');
+    const limit =
+      await this.feeRuleRepository.findLimitConfig(verificationLevel);
+    if (!limit) {
+      throw new NotFoundError(
+        `LimitConfig for verification level ${verificationLevel} not found`,
+      );
+    }
+
+    return {
+      daily: limit.dailyLimit,
+      minSingle: limit.minSinglePayment,
+      maxSingle: limit.maxSinglePayment,
+    };
   }
 }
