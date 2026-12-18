@@ -3,6 +3,7 @@ export * from './config/business-rules';
 export * from './errors';
 export * from './event-bus';
 export * from './event-bus.factory';
+export * from './event-bus.module';
 export * from './events';
 export * from './infrastructure/rabbitmq-event-bus';
 export * from './money';

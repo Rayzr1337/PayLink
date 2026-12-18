@@ -97,14 +97,20 @@ export class NotificationService {
   ) {}
 
   onModuleInit(): void {
-    this.eventBus.subscribe('PaymentCompleted', (event) =>
-      this.handlePaymentCompleted(event as CompletedEvent),
+    this.eventBus.subscribe(
+      'PaymentCompleted',
+      (event) => this.handlePaymentCompleted(event as CompletedEvent),
+      'notifications',
     );
-    this.eventBus.subscribe('PaymentFailed', (event) =>
-      this.handlePaymentFailed(event as FailedEvent),
+    this.eventBus.subscribe(
+      'PaymentFailed',
+      (event) => this.handlePaymentFailed(event as FailedEvent),
+      'notifications',
     );
-    this.eventBus.subscribe('PaymentRefunded', (event) =>
-      this.handlePaymentRefunded(event as RefundedEvent),
+    this.eventBus.subscribe(
+      'PaymentRefunded',
+      (event) => this.handlePaymentRefunded(event as RefundedEvent),
+      'notifications',
     );
   }
 

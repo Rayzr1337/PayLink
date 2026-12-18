@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SystemClock } from '../../shared/clock';
-import { InProcessEventBus } from '../../shared/event-bus';
-import { CLOCK_PORT, EVENT_BUS_PORT } from '../../shared/ports';
+import { EventBusModule } from '../../shared/event-bus.module';
+import { CLOCK_PORT } from '../../shared/ports';
 import { AdminRoleGuard } from './api/admin-role.guard';
 import { ReconciliationController } from './api/reconciliation.controller';
 import { ReconciliationExceptionFilter } from './api/reconciliation-exception.filter';
@@ -16,6 +16,7 @@ import { PrismaReconciliationReportRepository } from './infrastructure/prisma-re
 import { PrismaSettlementRecordRepository } from './infrastructure/prisma-settlement-record.repository';
 
 @Module({
+  imports: [EventBusModule],
   controllers: [ReconciliationController],
   providers: [
     ReconciliationService,
@@ -33,7 +34,6 @@ import { PrismaSettlementRecordRepository } from './infrastructure/prisma-settle
       provide: RECONCILIATION_DIFFERENCE_REPOSITORY,
       useClass: PrismaReconciliationDifferenceRepository,
     },
-    { provide: EVENT_BUS_PORT, useClass: InProcessEventBus },
     { provide: CLOCK_PORT, useClass: SystemClock },
   ],
   exports: [ReconciliationService],
