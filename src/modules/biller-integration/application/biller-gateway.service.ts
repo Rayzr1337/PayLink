@@ -28,6 +28,10 @@ export function createDefaultAdapterFactory(
     new ElectroCoAdapter(
       new FetchBillerHttpClient(config.timeoutMs),
       config.baseUrl,
+      {
+        version: config.electroCoApiVersion,
+        secret: config.electroCoV2Secret,
+      },
     ),
     new AquaCoAdapter(
       new FetchBillerHttpClient(config.timeoutMs),
