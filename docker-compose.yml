@@ -16,6 +16,7 @@ services:
       retries: 10
 
   mock-billers:
+    image: paylink-mock-billers:latest
     build: ./mock-billers
     environment:
       PORT: 4000
@@ -30,6 +31,7 @@ services:
       retries: 10
 
   app:
+    image: paylink-app:latest
     build: .
     environment:
       PORT: 3000
