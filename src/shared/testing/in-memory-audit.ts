@@ -21,6 +21,19 @@ export class InMemoryAudit implements AuditPort, AuditQueryPort {
   private readonly recorded: StoredAuditEntry[] = [];
   private entryCounter = 0;
 
+  snapshot(): () => void {
+    const entries = this.recorded.map((entry) => ({
+      ...entry,
+      at: new Date(entry.at),
+      ...this.copyDetails(entry.details),
+    }));
+    const entryCounter = this.entryCounter;
+    return () => {
+      this.recorded.splice(0, this.recorded.length, ...entries);
+      this.entryCounter = entryCounter;
+    };
+  }
+
   constructor(entries: AuditInput[] = []) {
     for (const entry of entries) {
       this.recorded.push(this.toStoredEntry(entry));

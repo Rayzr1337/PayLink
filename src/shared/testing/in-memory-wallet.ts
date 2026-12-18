@@ -52,6 +52,23 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
   >();
   private entryCounter = 0;
 
+  snapshot(): () => void {
+    const entries = this.entryList.map((entry) => ({
+      ...entry,
+      createdAt: new Date(entry.createdAt),
+    }));
+    const topUps = new Map(this.topUpsByIdempotencyKey);
+    const entryCounter = this.entryCounter;
+    return () => {
+      this.entryList.splice(0, this.entryList.length, ...entries);
+      this.topUpsByIdempotencyKey.clear();
+      for (const [key, entry] of topUps) {
+        this.topUpsByIdempotencyKey.set(key, entry);
+      }
+      this.entryCounter = entryCounter;
+    };
+  }
+
   get entries(): WalletEntry[] {
     return this.entryList.map((entry) => this.toWalletEntry(entry));
   }

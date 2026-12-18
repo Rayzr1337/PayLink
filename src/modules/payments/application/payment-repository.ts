@@ -19,6 +19,25 @@ export class ConcurrentTransitionError extends DomainError {
   }
 }
 
+export type RefundRequestStatus = 'REQUESTED' | 'APPROVED';
+
+export interface RefundRequestRecord {
+  refundRequestId: string;
+  paymentId: string;
+  requestedByUserId: string;
+  approvedByUserId?: string;
+  reason: string;
+  status: RefundRequestStatus;
+  requestedAtUtc: Date;
+  approvedAtUtc?: Date;
+}
+
+export class RefundRequestConflictError extends DomainError {
+  constructor(message = 'A refund request already exists or was approved') {
+    super('REFUND_REQUEST_CONFLICT', message);
+  }
+}
+
 export const PAYMENT_REPOSITORY = Symbol('PAYMENT_REPOSITORY');
 
 export interface PaymentRepository {
@@ -31,4 +50,11 @@ export interface PaymentRepository {
   ): Promise<Payment | null>;
   countCreatedSince(userId: string, since: Date): Promise<number>;
   sumTotalsSince(userId: string, since: Date): Promise<Money>;
+  createRefundRequest(request: RefundRequestRecord): Promise<void>;
+  findRefundRequest(paymentId: string): Promise<RefundRequestRecord | null>;
+  approveRefundRequest(
+    paymentId: string,
+    approvedByUserId: string,
+    approvedAtUtc: Date,
+  ): Promise<void>;
 }

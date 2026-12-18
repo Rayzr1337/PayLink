@@ -6,6 +6,8 @@ import { PaymentStatus } from '../domain/payment-status';
 import {
   ConcurrentTransitionError,
   DuplicatePaymentError,
+  RefundRequestConflictError,
+  type RefundRequestRecord,
   type PaymentRepository,
 } from '../application/payment-repository';
 
@@ -19,6 +21,37 @@ const COUNTED_IN_DAILY_SPEND = new Set<PaymentStatus>([
 export class InMemoryPaymentRepository implements PaymentRepository {
   private readonly payments = new Map<string, Payment>();
   private readonly idempotencyIndex = new Map<string, string>();
+  private readonly refundRequests = new Map<string, RefundRequestRecord>();
+
+  snapshot(): () => void {
+    const payments = new Map(
+      [...this.payments].map(([reference, payment]) => [
+        reference,
+        payment.clone(),
+      ]),
+    );
+    const idempotencyIndex = new Map(this.idempotencyIndex);
+    const refundRequests = new Map(
+      [...this.refundRequests].map(([paymentId, request]) => [
+        paymentId,
+        this.copyRefundRequest(request),
+      ]),
+    );
+    return () => {
+      this.payments.clear();
+      for (const [reference, payment] of payments) {
+        this.payments.set(reference, payment);
+      }
+      this.idempotencyIndex.clear();
+      for (const [key, reference] of idempotencyIndex) {
+        this.idempotencyIndex.set(key, reference);
+      }
+      this.refundRequests.clear();
+      for (const [paymentId, request] of refundRequests) {
+        this.refundRequests.set(paymentId, request);
+      }
+    };
+  }
 
   async create(payment: Payment): Promise<void> {
     const idempotencyKey = this.idempotencyKey(
@@ -100,6 +133,47 @@ export class InMemoryPaymentRepository implements PaymentRepository {
       }
     }
     return total;
+  }
+
+  async createRefundRequest(request: RefundRequestRecord): Promise<void> {
+    if (this.refundRequests.has(request.paymentId)) {
+      throw new RefundRequestConflictError();
+    }
+    this.refundRequests.set(request.paymentId, this.copyRefundRequest(request));
+  }
+
+  async findRefundRequest(
+    paymentId: string,
+  ): Promise<RefundRequestRecord | null> {
+    const request = this.refundRequests.get(paymentId);
+    return request ? this.copyRefundRequest(request) : null;
+  }
+
+  async approveRefundRequest(
+    paymentId: string,
+    approvedByUserId: string,
+    approvedAtUtc: Date,
+  ): Promise<void> {
+    const request = this.refundRequests.get(paymentId);
+    if (!request || request.status !== 'REQUESTED') {
+      throw new RefundRequestConflictError();
+    }
+    this.refundRequests.set(paymentId, {
+      ...request,
+      approvedByUserId,
+      approvedAtUtc: new Date(approvedAtUtc),
+      status: 'APPROVED',
+    });
+  }
+
+  private copyRefundRequest(request: RefundRequestRecord): RefundRequestRecord {
+    return {
+      ...request,
+      requestedAtUtc: new Date(request.requestedAtUtc),
+      ...(request.approvedAtUtc
+        ? { approvedAtUtc: new Date(request.approvedAtUtc) }
+        : {}),
+    };
   }
 
   private idempotencyKey(userId: string, key: string): string {

@@ -3,17 +3,21 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { EventBusPort } from '../../../shared/event-bus';
 import {
   BusinessRuleError,
+  ForbiddenError,
   IdempotencyConflictError,
   InsufficientFundsError,
+  InvalidTransitionError,
   NotFoundError,
 } from '../../../shared/errors';
 import type {
   PaymentCompleted,
   PaymentFailed,
+  PaymentRefunded,
 } from '../../../shared/events';
 import type { Money } from '../../../shared/money';
 import {
   AUDIT_PORT,
+  AUDIT_QUERY_PORT,
   BILLER_GATEWAY_PORT,
   CATALOG_PORT,
   CLOCK_PORT,
@@ -21,24 +25,32 @@ import {
   EVENT_BUS_PORT,
   FEE_PORT,
   FRAUD_PORT,
+  LEDGER_QUERY_PORT,
   WALLET_PORT,
   type AuditPort,
+  type AuditQueryPort,
   type BillerGatewayPort,
   type BillerOutcome,
   type CatalogPort,
   type CommissionPort,
   type FeePort,
   type FraudPort,
+  type LedgerQueryPort,
   type PaymentResultPort,
   type WalletPort,
 } from '../../../shared/ports';
 import type { ClockPort } from '../../../shared/clock';
+import {
+  TRANSACTION_RUNNER,
+  type TransactionRunner,
+} from '../../../shared/transaction-runner';
 import { Payment } from '../domain/payment';
 import { PaymentStatus } from '../domain/payment-status';
 import {
   ConcurrentTransitionError,
   DuplicatePaymentError,
   PAYMENT_REPOSITORY,
+  RefundRequestConflictError,
   type PaymentRepository,
 } from './payment-repository';
 
@@ -59,6 +71,11 @@ export interface PaymentResult {
   billAmount: string;
   fee: string;
   total: string;
+}
+
+export interface PayExecution {
+  result: PaymentResult;
+  created: boolean;
 }
 
 interface ServiceAction {
@@ -91,16 +108,26 @@ export class PaymentService implements PaymentResultPort {
     private readonly audit: AuditPort,
     @Inject(CLOCK_PORT)
     private readonly clock: ClockPort,
+    @Inject(LEDGER_QUERY_PORT)
+    private readonly ledger: LedgerQueryPort,
+    @Inject(AUDIT_QUERY_PORT)
+    private readonly auditQuery: AuditQueryPort,
+    @Inject(TRANSACTION_RUNNER)
+    private readonly transactions: TransactionRunner,
   ) {}
 
   async pay(command: PayCommand): Promise<PaymentResult> {
+    return (await this.payWithOutcome(command)).result;
+  }
+
+  async payWithOutcome(command: PayCommand): Promise<PayExecution> {
     const requestHash = this.hashRequest(command);
     const existing = await this.repository.findByIdempotency(
       command.userId,
       command.idempotencyKey,
     );
     if (existing) {
-      return this.resolveExisting(existing, requestHash);
+      return { result: this.resolveExisting(existing, requestHash), created: false };
     }
 
     const service = await this.catalog.getService(command.serviceId);
@@ -146,14 +173,14 @@ export class PaymentService implements PaymentResultPort {
         if (!stored) {
           throw error;
         }
-        return this.resolveExisting(stored, requestHash);
+        return { result: this.resolveExisting(stored, requestHash), created: false };
       }
       throw error;
     }
 
     const validationFailure = this.validatePayment(service, command);
     if (validationFailure) {
-      return this.reject(payment, validationFailure);
+      return { result: await this.reject(payment, validationFailure), created: true };
     }
 
     const fraudResult = await this.fraud.check({
@@ -163,30 +190,35 @@ export class PaymentService implements PaymentResultPort {
       at: this.clock.now(),
     });
     if (!fraudResult.passed) {
-      return this.reject(payment, fraudResult.reason);
+      return { result: await this.reject(payment, fraudResult.reason), created: true };
     }
 
+    let heldRace: Payment | null;
     try {
-      await this.wallet.hold({
-        userId: command.userId,
-        paymentId: payment.id,
-        amount: payment.total(),
+      heldRace = await this.transactions.run(async () => {
+        await this.wallet.hold({
+          userId: command.userId,
+          paymentId: payment.id,
+          amount: payment.total(),
+        });
+        return this.transitionAndSave(
+          payment,
+          PaymentStatus.FUNDS_HELD,
+          'Funds held',
+          PaymentStatus.INITIATED,
+        );
       });
     } catch (error: unknown) {
       if (error instanceof InsufficientFundsError) {
-        return this.reject(payment, 'Insufficient available balance');
+        return {
+          result: await this.reject(payment, 'Insufficient available balance'),
+          created: true,
+        };
       }
       throw error;
     }
-
-    const heldRace = await this.transitionAndSave(
-      payment,
-      PaymentStatus.FUNDS_HELD,
-      'Funds held',
-      PaymentStatus.INITIATED,
-    );
     if (heldRace) {
-      return this.toResult(heldRace);
+      return { result: this.toResult(heldRace), created: true };
     }
 
     const sentRace = await this.transitionAndSave(
@@ -196,7 +228,7 @@ export class PaymentService implements PaymentResultPort {
       PaymentStatus.FUNDS_HELD,
     );
     if (sentRace) {
-      return this.toResult(sentRace);
+      return { result: this.toResult(sentRace), created: true };
     }
 
     const { outcome, reason } = await this.submitToBiller(
@@ -210,7 +242,7 @@ export class PaymentService implements PaymentResultPort {
           payment,
           PaymentStatus.SENT_TO_BILLER,
         );
-        return completion.result;
+        return { result: completion.result, created: true };
       }
       case 'REFUSED': {
         const failure = await this.fail(
@@ -218,7 +250,7 @@ export class PaymentService implements PaymentResultPort {
           reason ?? 'Biller refused the payment',
           PaymentStatus.SENT_TO_BILLER,
         );
-        return failure.result;
+        return { result: failure.result, created: true };
       }
       case 'TIMEOUT': {
         const unknownRace = await this.transitionAndSave(
@@ -228,12 +260,12 @@ export class PaymentService implements PaymentResultPort {
           PaymentStatus.SENT_TO_BILLER,
         );
         if (unknownRace) {
-          return this.toResult(unknownRace);
+          return { result: this.toResult(unknownRace), created: true };
         }
-        return this.toResult(payment, 'Payment is being processed');
+        return { result: this.toResult(payment, 'Payment is being processed'), created: true };
       }
       case 'ACCEPTED_ASYNC':
-        return this.toResult(payment, 'Payment is being processed');
+        return { result: this.toResult(payment, 'Payment is being processed'), created: true };
     }
   }
 
@@ -272,13 +304,217 @@ export class PaymentService implements PaymentResultPort {
   }
 
   async getByReference(reference: string): Promise<PaymentResult> {
+    return this.toResult(await this.getPayment(reference));
+  }
+
+  async getPayment(reference: string): Promise<Payment> {
     const payment = await this.repository.findByReference(reference);
     if (!payment) {
       throw new NotFoundError(
         `Payment not found for reference ${reference}`,
       );
     }
-    return this.toResult(payment);
+    return payment;
+  }
+
+  async inquiry(input: {
+    serviceId: string;
+    customerInputs: Record<string, string>;
+  }): Promise<{ billAmount: string; fee: string; total: string }> {
+    const service = await this.catalog.getService(input.serviceId);
+    if (!service.active) {
+      throw new BusinessRuleError(
+        'SERVICE_INACTIVE',
+        `Service ${service.serviceId} is inactive`,
+      );
+    }
+
+    const missingFields = service.requiredFields.filter((field) => {
+      const value = input.customerInputs[field];
+      return typeof value !== 'string' || value.trim().length === 0;
+    });
+    if (missingFields.length > 0) {
+      throw new BusinessRuleError(
+        'CUSTOMER_INPUT_REQUIRED',
+        `Missing required customer input: ${missingFields.join(', ')}`,
+      );
+    }
+
+    const { amountDue } = await this.biller.inquiry({
+      billerCode: service.billerCode,
+      fields: input.customerInputs,
+    });
+    const fee = await this.fee.calculateFee({
+      billerCode: service.billerCode,
+      amount: amountDue,
+      at: this.clock.now(),
+    });
+    return {
+      billAmount: amountDue.toString(),
+      fee: fee.toString(),
+      total: amountDue.add(fee).toString(),
+    };
+  }
+
+  async getSupportDetails(reference: string): Promise<{
+    payment: {
+      id: string;
+      reference: string;
+      userId: string;
+      agentUserId?: string;
+      serviceId: string;
+      billerCode: string;
+      channel: Payment['channel'];
+      status: PaymentStatus;
+      customerInputs: Record<string, string>;
+      billAmount: string;
+      fee: string;
+      total: string;
+      createdAt: string;
+    };
+    history: Array<{
+      from: PaymentStatus;
+      to: PaymentStatus;
+      reason: string;
+      at: string;
+    }>;
+    ledger: Awaited<ReturnType<LedgerQueryPort['listEntriesByPayment']>>;
+    audit: Awaited<ReturnType<AuditQueryPort['findByEntity']>>;
+  }> {
+    const payment = await this.getPayment(reference);
+    const [ledger, audit] = await Promise.all([
+      this.ledger.listEntriesByPayment(payment.id),
+      this.auditQuery.findByEntity({
+        entityType: 'Payment',
+        entityId: payment.id,
+      }),
+    ]);
+    return {
+      payment: {
+        id: payment.id,
+        reference: payment.reference,
+        userId: payment.userId,
+        ...(payment.agentUserId ? { agentUserId: payment.agentUserId } : {}),
+        serviceId: payment.serviceId,
+        billerCode: payment.billerCode,
+        channel: payment.channel,
+        status: payment.status,
+        customerInputs: { ...payment.customerInputs },
+        billAmount: payment.billAmount.toString(),
+        fee: payment.fee.toString(),
+        total: payment.total().toString(),
+        createdAt: payment.createdAt.toISOString(),
+      },
+      history: payment.history.map((entry) => ({
+        from: entry.from,
+        to: entry.to,
+        reason: entry.reason,
+        at: entry.at.toISOString(),
+      })),
+      ledger,
+      audit,
+    };
+  }
+
+  async requestRefund(
+    reference: string,
+    userId: string,
+    reason: string,
+  ): Promise<{ refundRequestId: string; status: 'REQUESTED'; reason: string }> {
+    const normalizedReason = reason.trim();
+    if (!normalizedReason) {
+      throw new BusinessRuleError('REFUND_REASON', 'Refund reason is required');
+    }
+
+    return this.transactions.run(async () => {
+      const payment = await this.getPayment(reference);
+      if (payment.userId !== userId) {
+        throw new ForbiddenError('Only the payment owner may request a refund');
+      }
+      if (payment.status !== PaymentStatus.COMPLETED) {
+        throw new InvalidTransitionError(
+          `Refund requests require a COMPLETED payment, found ${payment.status}`,
+        );
+      }
+
+      const requestedAtUtc = this.clock.now();
+      const request = {
+        refundRequestId: randomUUID(),
+        paymentId: payment.id,
+        requestedByUserId: userId,
+        reason: normalizedReason,
+        status: 'REQUESTED' as const,
+        requestedAtUtc,
+      };
+      await this.repository.createRefundRequest(request);
+      await this.audit.record({
+        actor: userId,
+        action: 'REQUEST_PAYMENT_REFUND',
+        entityType: 'Payment',
+        entityId: payment.id,
+        reason: normalizedReason,
+        at: requestedAtUtc,
+        details: { refundRequestId: request.refundRequestId },
+      });
+      return {
+        refundRequestId: request.refundRequestId,
+        status: 'REQUESTED',
+        reason: normalizedReason,
+      };
+    });
+  }
+
+  async approveRefund(
+    reference: string,
+    approvedByUserId: string,
+  ): Promise<PaymentResult> {
+    const approval = await this.transactions.run(async () => {
+      const payment = await this.getPayment(reference);
+      if (payment.status !== PaymentStatus.COMPLETED) {
+        throw new InvalidTransitionError(
+          `Refund approval requires a COMPLETED payment, found ${payment.status}`,
+        );
+      }
+      const request = await this.repository.findRefundRequest(payment.id);
+      if (!request || request.status !== 'REQUESTED') {
+        throw new RefundRequestConflictError(
+          'No pending refund request exists for this payment',
+        );
+      }
+      payment.transitionTo(
+        PaymentStatus.REFUNDED,
+        `Refund approved: ${request.reason}`,
+      );
+      await this.repository.save(payment, PaymentStatus.COMPLETED);
+      const approvedAtUtc = this.clock.now();
+      await this.repository.approveRefundRequest(
+        payment.id,
+        approvedByUserId,
+        approvedAtUtc,
+      );
+      await this.wallet.refund({
+        paymentId: payment.id,
+        amount: payment.total(),
+        approvedBy: approvedByUserId,
+        reason: request.reason,
+      });
+      await this.audit.record({
+        actor: approvedByUserId,
+        action: 'APPROVE_PAYMENT_REFUND',
+        entityType: 'Payment',
+        entityId: payment.id,
+        reason: request.reason,
+        at: approvedAtUtc,
+        details: { refundRequestId: request.refundRequestId },
+      });
+      return {
+        payment,
+        reason: request.reason,
+        result: this.toResult(payment, 'Payment refund approved'),
+      };
+    });
+    await this.publishRefunded(approval.payment, approval.reason);
+    return approval.result;
   }
 
   private resolveExisting(
@@ -381,34 +617,36 @@ export class PaymentService implements PaymentResultPort {
     payment: Payment,
     expectedStatus: PaymentStatus,
   ): Promise<ServiceAction> {
-    const race = await this.transitionAndSave(
-      payment,
-      PaymentStatus.COMPLETED,
-      'Biller confirmed payment',
-      expectedStatus,
-    );
-    if (race) {
-      return { applied: false, result: this.toResult(race) };
-    }
+    const action = await this.transactions.run(async () => {
+      const race = await this.transitionAndSave(
+        payment,
+        PaymentStatus.COMPLETED,
+        'Biller confirmed payment',
+        expectedStatus,
+      );
+      if (race) {
+        return { applied: false, result: this.toResult(race) };
+      }
 
-    await this.wallet.charge(payment.id);
-    await this.wallet.creditFeeIncome(payment.id, payment.fee);
-    if (
-      payment.channel === 'AGENT_TERMINAL' &&
-      payment.agentUserId
-    ) {
-      const amount = await this.fee.calculateCommission(payment.fee);
-      await this.commission.credit({
-        agentUserId: payment.agentUserId,
-        paymentId: payment.id,
-        amount,
-      });
+      await this.wallet.charge(payment.id);
+      await this.wallet.creditFeeIncome(payment.id, payment.fee);
+      if (payment.channel === 'AGENT_TERMINAL' && payment.agentUserId) {
+        const amount = await this.fee.calculateCommission(payment.fee);
+        await this.commission.credit({
+          agentUserId: payment.agentUserId,
+          paymentId: payment.id,
+          amount,
+        });
+      }
+      return {
+        applied: true,
+        result: this.toResult(payment, 'Payment completed'),
+      };
+    });
+    if (action.applied) {
+      await this.publishCompleted(payment);
     }
-    await this.publishCompleted(payment);
-    return {
-      applied: true,
-      result: this.toResult(payment, 'Payment completed'),
-    };
+    return action;
   }
 
   private async fail(
@@ -416,33 +654,37 @@ export class PaymentService implements PaymentResultPort {
     reason: string,
     expectedStatus: PaymentStatus,
   ): Promise<ServiceAction> {
-    const failedRace = await this.transitionAndSave(
-      payment,
-      PaymentStatus.FAILED,
-      reason,
-      expectedStatus,
-    );
-    if (failedRace) {
-      return { applied: false, result: this.toResult(failedRace) };
+    const action = await this.transactions.run(async () => {
+      const failedRace = await this.transitionAndSave(
+        payment,
+        PaymentStatus.FAILED,
+        reason,
+        expectedStatus,
+      );
+      if (failedRace) {
+        return { applied: false, result: this.toResult(failedRace) };
+      }
+
+      await this.wallet.releaseHold(payment.id);
+
+      const refundedRace = await this.transitionAndSave(
+        payment,
+        PaymentStatus.REFUNDED,
+        'Hold released after biller refusal',
+        PaymentStatus.FAILED,
+      );
+      if (refundedRace) {
+        return { applied: false, result: this.toResult(refundedRace) };
+      }
+      return {
+        applied: true,
+        result: this.toResult(payment, reason),
+      };
+    });
+    if (action.applied) {
+      await this.publishFailed(payment, reason);
     }
-
-    await this.wallet.releaseHold(payment.id);
-
-    const refundedRace = await this.transitionAndSave(
-      payment,
-      PaymentStatus.REFUNDED,
-      'Hold released after biller refusal',
-      PaymentStatus.FAILED,
-    );
-    if (refundedRace) {
-      return { applied: false, result: this.toResult(refundedRace) };
-    }
-
-    await this.publishFailed(payment, reason);
-    return {
-      applied: true,
-      result: this.toResult(payment, reason),
-    };
+    return action;
   }
 
   private async transitionAndSave(
@@ -483,6 +725,18 @@ export class PaymentService implements PaymentResultPort {
   ): Promise<void> {
     const event: PaymentFailed = {
       type: 'PaymentFailed',
+      ...this.eventFields(payment),
+      reason,
+    };
+    await this.events.publish(event);
+  }
+
+  private async publishRefunded(
+    payment: Payment,
+    reason: string,
+  ): Promise<void> {
+    const event: PaymentRefunded = {
+      type: 'PaymentRefunded',
       ...this.eventFields(payment),
       reason,
     };

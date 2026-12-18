@@ -275,6 +275,47 @@ describe('PaymentService.pay', () => {
     ).rejects.toBeInstanceOf(InvalidTransitionError);
   });
 
+  it('returns ordered support payment, history, ledger, and audit details', async () => {
+    const fixture = await createFixture();
+    const result = await fixture.service.pay(payCommand());
+    const payment = await fixture.service.getPayment(result.reference);
+    await fixture.audit.record({
+      actor: 'support-1',
+      action: 'REVIEW_PAYMENT',
+      entityType: 'Payment',
+      entityId: payment.id,
+      reason: 'Reviewed',
+      at: new Date('2026-12-18T10:01:00.000Z'),
+    });
+
+    const supportDetails = await fixture.service.getSupportDetails(result.reference);
+    expect(supportDetails.history.map((entry) => entry.to)).toEqual([
+      PaymentStatus.FUNDS_HELD,
+      PaymentStatus.SENT_TO_BILLER,
+      PaymentStatus.COMPLETED,
+    ]);
+    expect(supportDetails.history.map((entry) => entry.reason)).toEqual([
+      'Funds held',
+      'Sent to biller',
+      'Biller confirmed payment',
+    ]);
+    expect(supportDetails.ledger.map((entry) => entry.type)).toEqual([
+      'HOLD',
+      'CHARGE',
+      'FEE_INCOME',
+    ]);
+    expect(supportDetails.audit.map((entry) => entry.action)).toEqual([
+      'REVIEW_PAYMENT',
+    ]);
+    expect(supportDetails.payment).toMatchObject({
+      reference: result.reference,
+      userId: 'user-1',
+      billAmount: '100.00',
+      fee: '2.50',
+      total: '102.50',
+    });
+  });
+
   it('rolls back charge and terminal state together, then retries once', async () => {
     const fixture = await createFixture();
     const charge = fixture.wallet.charge.bind(fixture.wallet);
