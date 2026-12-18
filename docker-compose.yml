@@ -81,6 +81,24 @@ services:
       mock-billers:
         condition: service_healthy
 
+  worker:
+    image: paylink-app:latest
+    command: ["node", "dist/src/worker.js"]
+    profiles: ["worker"]
+    healthcheck:
+      disable: true
+    environment:
+      EVENT_BUS_DRIVER: rabbitmq
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink}@db:5432/${POSTGRES_DB:-paylink}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink}@rabbitmq:5672
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
   rabbitdata:

@@ -4,7 +4,7 @@
 
 `.github/workflows/ci.yml` has two jobs:
 
-1. **`build-test`** runs on every push and pull request against `main`. It installs dependencies (app and `mock-billers`), generates the Prisma client, migrates and seeds a PostgreSQL service container, runs lint, runs unit/integration tests with coverage, enforces the **70% line coverage gate on `src/modules/*/domain/**`**, runs the `mock-billers` tests, runs e2e tests, builds the app, and builds the three Docker images:
+1. **`build-test`** runs on every push and pull request against `main`. It installs dependencies (app and `mock-billers`), generates the Prisma client, migrates and seeds a PostgreSQL service container, runs lint, runs unit tests with coverage, runs the database integration suite (`npm run test:int`), enforces the **70% line coverage gate on `src/modules/*/domain/**`**, runs the `mock-billers` tests, runs e2e tests, builds the app, and builds the three Docker images:
    - `paylink-app:ci` (`Dockerfile`, production stage)
    - `paylink-migrate:ci` (`Dockerfile`, `migrate` stage: Prisma schema/migrations plus the Prisma CLI)
    - `paylink-mock-billers:ci` (`mock-billers/Dockerfile`)
@@ -19,7 +19,11 @@ scripts/wait-for-health.sh       # poll http://localhost:3000/health (30 x 2s)
 scripts/rollback.sh              # if deploy or /health fails after tagging
 ```
 
-`docker-compose.yml` gives the services fixed image names (`paylink-app:latest`, `paylink-migrate:latest`, `paylink-mock-billers:latest`) so the deploy job can tag the last healthy images as `:previous` before rebuilding. The one-shot `migrate` service runs `prisma migrate deploy` against Compose PostgreSQL before `app` starts; `app` waits for `migrate` to complete successfully (`service_completed_successfully`) and for `mock-billers` to be healthy. Migrations are forward-only: rollback restores previous app/migrate/mock images, not the schema. The worker image is not built yet because `src/worker.ts` belongs to the notifications/reconciliation work; add its build, Compose service, and image list entry when that entrypoint lands.
+`docker-compose.yml` gives the services fixed image names (`paylink-app:latest`, `paylink-migrate:latest`, `paylink-mock-billers:latest`) so the deploy job can tag the last healthy images as `:previous` before rebuilding. The one-shot `migrate` service runs `prisma migrate deploy` against Compose PostgreSQL before `app` starts; `app` waits for `migrate` to complete successfully (`service_completed_successfully`) and for `mock-billers` to be healthy. Migrations are forward-only: rollback restores previous app/migrate/mock images, not the schema.
+
+The optional `worker` Compose service reuses `paylink-app:latest` and runs `dist/src/worker.js` under the `worker` profile. It is intentionally not part of the default deploy: the default in-process bus delivers notifications inside the app. To run the worker, configure `EVENT_BUS_DRIVER=rabbitmq` for the app, then start with `docker compose --profile worker up -d --build`; the worker itself requires RabbitMQ. It hosts only the existing Notifications consumer. Reconciliation has no settlement-event consumer and is not considered worker-complete.
+
+The `migrate` image includes the generated Prisma client and TypeScript config so the idempotent seed can be run manually after startup with `docker compose run --rm --no-deps --entrypoint npx migrate prisma db seed`. No seed runs automatically in deployment.
 
 The health check expects HTTP `200` with `{"status":"ok"}` from `/health`. If it fails after all attempts, the job fails. The rollback step runs on any failure after the images were tagged (`failure() && steps.tag.outcome == 'success'`), including `docker compose up -d --build` failing or exiting non-zero during migration/build and `/health` failing; it restores the `:previous` images and recreates containers with `docker compose up -d --no-build`. On a first-ever deploy there are no `:previous` images, so nothing can be restored; the job still fails and the logs say so.
 
