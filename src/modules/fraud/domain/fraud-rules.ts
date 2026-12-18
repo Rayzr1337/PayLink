@@ -1,61 +1,61 @@
-import type { Money } from '../../../shared/money';
+import { BlockedAccountRule } from './blocked-account.rule';
+import { DailyLimitRule } from './daily-limit.rule';
+import type {
+  FraudConfig,
+  FraudContext,
+  FraudRuleResult,
+} from './fraud-rule';
+import { RuleChain } from './rule-chain';
+import { SinglePaymentRule } from './single-payment.rule';
+import { VelocityRule } from './velocity.rule';
 
-export interface FraudLimits {
-  readonly daily: Money;
-  readonly minSingle: Money;
-  readonly maxSingle: Money;
-}
+export { BlockedAccountRule } from './blocked-account.rule';
+export { DailyLimitRule } from './daily-limit.rule';
+export {
+  type FraudConfig,
+  type FraudContext,
+  type FraudLimits,
+  type FraudRule,
+  type FraudRuleResult,
+} from './fraud-rule';
+export { RuleChain } from './rule-chain';
+export { SinglePaymentRule } from './single-payment.rule';
+export { VelocityRule } from './velocity.rule';
 
-export interface FraudContext {
-  readonly userId: string;
-  readonly billAmount: Money;
-  readonly fee: Money;
-  readonly at: Date;
-  readonly attemptsInWindow: number;
-  readonly spentToday: Money;
-  readonly verificationLevel: 'BASIC' | 'VERIFIED';
-  readonly blockedUntil: Date | null;
-  readonly blockedBySupport: boolean;
-  readonly limits: FraudLimits;
-}
+const blockedAccountRule = new BlockedAccountRule();
+const velocityRule = new VelocityRule();
+const dailyLimitRule = new DailyLimitRule();
+const singlePaymentRule = new SinglePaymentRule();
 
-export interface FraudConfig {
-  readonly velocityWindowSeconds: number;
-  readonly velocityMaxAttempts: number;
-  readonly velocityBlockMinutes: number;
-}
+const defaultChain = new RuleChain([
+  blockedAccountRule,
+  velocityRule,
+  dailyLimitRule,
+  singlePaymentRule,
+]);
 
-export type FraudRuleResult =
-  | { readonly passed: true }
-  | {
-      readonly passed: false;
-      readonly rule: string;
-      readonly reason: string;
-      readonly blockUntil?: Date;
-    };
-
-export function checkBlockedAccount(_context: FraudContext): FraudRuleResult {
-  throw new Error('not implemented');
+export function checkBlockedAccount(context: FraudContext): FraudRuleResult {
+  return blockedAccountRule.check(context);
 }
 
 export function checkVelocity(
-  _context: FraudContext,
-  _config: FraudConfig,
+  context: FraudContext,
+  config: FraudConfig,
 ): FraudRuleResult {
-  throw new Error('not implemented');
+  return velocityRule.check(context, config);
 }
 
-export function checkDailyLimit(_context: FraudContext): FraudRuleResult {
-  throw new Error('not implemented');
+export function checkDailyLimit(context: FraudContext): FraudRuleResult {
+  return dailyLimitRule.check(context);
 }
 
-export function checkSinglePayment(_context: FraudContext): FraudRuleResult {
-  throw new Error('not implemented');
+export function checkSinglePayment(context: FraudContext): FraudRuleResult {
+  return singlePaymentRule.check(context);
 }
 
 export function evaluateFraud(
-  _context: FraudContext,
-  _config: FraudConfig,
+  context: FraudContext,
+  config: FraudConfig,
 ): FraudRuleResult {
-  throw new Error('not implemented');
+  return defaultChain.check(context, config);
 }
