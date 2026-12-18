@@ -8,6 +8,7 @@ import type {
   BillerPayResult,
   BillerStatusQueryInput,
   BillerStatusQueryResult,
+  HttpResponse,
 } from '../../domain/biller-adapter.interface';
 
 export function egpToPiasters(amount: Money): number {
@@ -45,16 +46,27 @@ export class ElectroCoV2Adapter implements BillerAdapter {
     private readonly secret: string,
   ) {}
 
-  async inquiry(input: BillerInquiryInput): Promise<{ amountDue: Money }> {
-    const body = JSON.stringify({ meter_no: input.fields.meterNumber ?? '' });
-    const res = await this.http.request({
-      url: `${this.baseUrl}/electroco/v2/inquiry`,
-      method: 'POST',
+  private requestSigned(
+    path: string,
+    method: 'GET' | 'POST',
+    payload?: Record<string, unknown>,
+  ): Promise<HttpResponse> {
+    const body =
+      payload === undefined ? undefined : JSON.stringify(payload);
+    return this.http.request({
+      url: `${this.baseUrl}${path}`,
+      method,
       headers: {
-        'Content-Type': 'application/json',
-        'X-Signature': signElectroCoV2Body(body, this.secret),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        'X-Signature': signElectroCoV2Body(body ?? '', this.secret),
       },
-      body,
+      ...(body === undefined ? {} : { body }),
+    });
+  }
+
+  async inquiry(input: BillerInquiryInput): Promise<{ amountDue: Money }> {
+    const res = await this.requestSigned('/electroco/v2/inquiry', 'POST', {
+      meter_no: input.fields.meterNumber ?? '',
     });
 
     if (!res.ok) {
@@ -66,20 +78,10 @@ export class ElectroCoV2Adapter implements BillerAdapter {
   }
 
   async pay(input: BillerPayInput): Promise<BillerPayResult> {
-    const body = JSON.stringify({
+    const res = await this.requestSigned('/electroco/v2/pay', 'POST', {
       payment_ref: input.reference,
       meter_no: input.fields.meterNumber ?? '',
       amount_piasters: egpToPiasters(input.amount),
-    });
-
-    const res = await this.http.request({
-      url: `${this.baseUrl}/electroco/v2/pay`,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Signature': signElectroCoV2Body(body, this.secret),
-      },
-      body,
     });
 
     if (!res.ok) {
@@ -111,13 +113,10 @@ export class ElectroCoV2Adapter implements BillerAdapter {
   async queryStatus(
     input: BillerStatusQueryInput,
   ): Promise<BillerStatusQueryResult> {
-    const res = await this.http.request({
-      url: `${this.baseUrl}/electroco/v2/payments/${encodeURIComponent(input.reference)}`,
-      method: 'GET',
-      headers: {
-        'X-Signature': signElectroCoV2Body('', this.secret),
-      },
-    });
+    const res = await this.requestSigned(
+      `/electroco/v2/payments/${encodeURIComponent(input.reference)}`,
+      'GET',
+    );
 
     if (!res.ok) {
       return { outcome: 'PENDING' };
