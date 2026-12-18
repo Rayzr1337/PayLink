@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../../generated/prisma/client';
 import { IdempotencyConflictError } from '../../../shared/errors';
 import { Money } from '../../../shared/money';
+import type {
+  LedgerEntryView,
+  LedgerQueryPort,
+} from '../../../shared/ports';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { currentTransaction } from '../../../prisma/transaction-context';
 import {
@@ -10,7 +14,11 @@ import {
   type WalletRecord,
   type WalletRepository,
 } from '../application/ports/wallet-repository.port';
-import type { LedgerEntryType } from '../domain/ledger/ledger-entry-effects';
+import {
+  getLedgerEntryEffect,
+  type LedgerEntryEffect,
+  type LedgerEntryType,
+} from '../domain/ledger/ledger-entry-effects';
 
 type LedgerEntryRow = Prisma.LedgerEntryGetPayload<object>;
 
@@ -20,7 +28,9 @@ interface LockedWalletRow {
 }
 
 @Injectable()
-export class PrismaWalletRepository implements WalletRepository {
+export class PrismaWalletRepository
+  implements WalletRepository, LedgerQueryPort
+{
   constructor(private readonly prisma: PrismaService) {}
 
   async findWalletByUserId(userId: string): Promise<WalletRecord | null> {
@@ -132,8 +142,51 @@ export class PrismaWalletRepository implements WalletRepository {
     }
   }
 
+  async listEntriesByPayment(paymentId: string): Promise<LedgerEntryView[]> {
+    const rows = await this.client().ledgerEntry.findMany({
+      where: { paymentId },
+      orderBy: [{ createdAtUtc: 'asc' }, { ledgerEntryId: 'asc' }],
+    });
+    return rows.map((row) => this.toLedgerEntryView(row));
+  }
+
   private client(): Prisma.TransactionClient | PrismaService {
     return currentTransaction() ?? this.prisma;
+  }
+
+  private toLedgerEntryView(row: LedgerEntryRow): LedgerEntryView {
+    const record = this.toRecord(row);
+    const effect = getLedgerEntryEffect(record.type);
+    return {
+      id: record.ledgerEntryId,
+      walletId: record.walletId,
+      type: record.type,
+      availableDelta: this.applyEffect(record.amount, effect).available,
+      heldDelta: this.applyEffect(record.amount, effect).held,
+      ...(record.paymentId !== null ? { paymentId: record.paymentId } : {}),
+      createdAt: record.createdAtUtc.toISOString(),
+    };
+  }
+
+  private applyEffect(
+    amount: string,
+    effect: LedgerEntryEffect,
+  ): { available: string; held: string } {
+    const value = Money.of(amount);
+    return {
+      available: this.applyDirection(value, effect.available),
+      held: this.applyDirection(value, effect.held),
+    };
+  }
+
+  private applyDirection(value: Money, direction: 1 | 0 | -1): string {
+    if (direction === 1) {
+      return value.toString();
+    }
+    if (direction === -1) {
+      return Money.zero().subtract(value).toString();
+    }
+    return Money.zero().toString();
   }
 
   private toRecord(row: LedgerEntryRow): LedgerEntryRecord {
