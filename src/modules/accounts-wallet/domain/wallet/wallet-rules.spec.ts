@@ -6,6 +6,15 @@ import {
   assertSufficientAvailable,
 } from './wallet-rules';
 
+function captureError(fn: () => void): unknown {
+  try {
+    fn();
+  } catch (error: unknown) {
+    return error;
+  }
+  throw new Error('Expected function to throw');
+}
+
 describe('wallet rules', () => {
   it('accepts positive amounts', () => {
     expect(() => assertPositiveAmount(Money.of('10.00'))).not.toThrow();
@@ -14,9 +23,10 @@ describe('wallet rules', () => {
   it.each(['0.00', '-0.01', '-5.00'])(
     'rejects non-positive amount %s',
     (amount) => {
-      expect(() => assertPositiveAmount(Money.of(amount))).toThrowError(
-        expect.objectContaining({ code: 'INVALID_AMOUNT' }),
+      const error = captureError(() =>
+        assertPositiveAmount(Money.of(amount)),
       );
+      expect(error).toMatchObject({ code: 'INVALID_AMOUNT' });
     },
   );
 
@@ -25,9 +35,10 @@ describe('wallet rules', () => {
   });
 
   it('rejects negative amounts for non-negative checks', () => {
-    expect(() => assertNonNegativeAmount(Money.of('-0.01'))).toThrowError(
-      expect.objectContaining({ code: 'INVALID_AMOUNT' }),
+    const error = captureError(() =>
+      assertNonNegativeAmount(Money.of('-0.01')),
     );
+    expect(error).toMatchObject({ code: 'INVALID_AMOUNT' });
   });
 
   it('throws InsufficientFundsError when available balance is too low', () => {

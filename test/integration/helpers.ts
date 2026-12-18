@@ -18,8 +18,7 @@ export function createTestPrisma(): PrismaService {
 
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    [
-      'TRUNCATE TABLE',
+    `TRUNCATE TABLE ${[
       '"AuditLog"',
       '"LedgerEntry"',
       '"PaymentStatusHistory"',
@@ -36,8 +35,7 @@ export async function resetDatabase(prisma: PrismaService): Promise<void> {
       '"ReconciliationDifference"',
       '"SettlementRecord"',
       '"ReconciliationReport"',
-      'RESTART IDENTITY CASCADE',
-    ].join(', '),
+    ].join(', ')} RESTART IDENTITY CASCADE`,
   );
 }
 

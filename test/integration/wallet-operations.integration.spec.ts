@@ -154,7 +154,8 @@ describeDb('Wallet ledger operations — PostgreSQL integration', () => {
       where: { paymentId },
     });
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ type: 'HOLD', amount: '30' });
+    expect(entries[0].type).toBe('HOLD');
+    expect(entries[0].amount.toString()).toBe('30');
 
     const audits = await auditQuery.findByPayment(paymentId);
     expect(audits).toHaveLength(1);
