@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { PrismaTransactionRunner } from '../src/modules/accounts-wallet/infrastructure/prisma-transaction.runner';
 import { PrismaPaymentRepository } from '../src/modules/payments/infrastructure/prisma-payment.repository';
 import { PaymentService } from '../src/modules/payments/application/payment-service';
 import { Payment } from '../src/modules/payments/domain/payment';
@@ -20,6 +21,7 @@ import { PaymentStatus } from '../src/modules/payments/domain/payment-status';
 import {
   DuplicatePaymentError,
   ConcurrentTransitionError,
+  RefundRequestConflictError,
 } from '../src/modules/payments/application/payment-repository';
 
 const ELECTRICITY_SERVICE_ID = '00000000-0000-4000-8000-000000000031';
@@ -52,6 +54,7 @@ describe('Payments persistence (PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
+    await prisma.refundRequest.deleteMany({});
     await prisma.paymentStatusHistory.deleteMany({});
     await prisma.payment.deleteMany({});
     createdUsers = [];
@@ -133,6 +136,7 @@ describe('Payments persistence (PostgreSQL)', () => {
       idempotencyKey: 'idem-key-2',
       requestHash: 'hash-2',
     });
+
     payment.transitionTo(PaymentStatus.FUNDS_HELD, 'Funds held');
     payment.transitionTo(PaymentStatus.SENT_TO_BILLER, 'Sent to biller');
     await repository.create(payment);
@@ -146,6 +150,49 @@ describe('Payments persistence (PostgreSQL)', () => {
     expect(stored?.history[0].reason).toBe('Funds held');
     expect(stored?.history[1].reason).toBe('Sent to biller');
     expect(stored?.pendingHistory).toHaveLength(0);
+  });
+
+  it('persists one refund request and compare-and-sets approval', async () => {
+    const userId = await createTestUser();
+    const repository = new PrismaPaymentRepository(prisma);
+    const payment = makePayment(userId, { reference: 'PL-20261218-REFUND01' });
+    await repository.create(payment);
+    payment.transitionTo(PaymentStatus.FUNDS_HELD, 'Funds held');
+    await repository.save(payment, PaymentStatus.INITIATED);
+    payment.transitionTo(PaymentStatus.SENT_TO_BILLER, 'Sent to biller');
+    await repository.save(payment, PaymentStatus.FUNDS_HELD);
+    payment.transitionTo(PaymentStatus.COMPLETED, 'Biller confirmed payment');
+    await repository.save(payment, PaymentStatus.SENT_TO_BILLER);
+
+    const requestedAtUtc = new Date('2026-12-18T10:00:00.000Z');
+    const refundRequest = {
+      refundRequestId: randomUUID(),
+      paymentId: payment.id,
+      requestedByUserId: userId,
+      reason: 'Duplicate payment',
+      status: 'REQUESTED' as const,
+      requestedAtUtc,
+    };
+    await repository.createRefundRequest(refundRequest);
+    expect(await repository.findRefundRequest(payment.id)).toMatchObject({
+      ...refundRequest,
+      status: 'REQUESTED',
+    });
+    await expect(
+      repository.createRefundRequest(refundRequest),
+    ).rejects.toBeInstanceOf(RefundRequestConflictError);
+
+    const approvedAtUtc = new Date('2026-12-18T10:05:00.000Z');
+    await repository.approveRefundRequest(payment.id, userId, approvedAtUtc);
+    expect(await repository.findRefundRequest(payment.id)).toMatchObject({
+      ...refundRequest,
+      status: 'APPROVED',
+      approvedByUserId: userId,
+      approvedAtUtc,
+    });
+    await expect(
+      repository.approveRefundRequest(payment.id, userId, approvedAtUtc),
+    ).rejects.toBeInstanceOf(RefundRequestConflictError);
   });
 
   it('throws DuplicatePaymentError on unique idempotency violation', async () => {
@@ -276,6 +323,9 @@ describe('Payments persistence (PostgreSQL)', () => {
       eventBus,
       audit,
       clock,
+      wallet,
+      audit,
+      new PrismaTransactionRunner(prisma),
     );
 
     const results = await Promise.all([
@@ -328,6 +378,9 @@ describe('Payments persistence (PostgreSQL)', () => {
       eventBus,
       audit,
       clock,
+      wallet,
+      audit,
+      new PrismaTransactionRunner(prisma),
     );
 
     const payment = await svc.pay({

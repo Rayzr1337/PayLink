@@ -39,6 +39,14 @@ import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repositor
     RolesGuard,
     { provide: APP_FILTER, useClass: DomainExceptionFilter },
   ],
-  exports: [WALLET_PORT, LEDGER_QUERY_PORT, WalletService, UserService],
+  exports: [
+    WALLET_PORT,
+    LEDGER_QUERY_PORT,
+    TRANSACTION_RUNNER,
+    AuthGuard,
+    RolesGuard,
+    WalletService,
+    UserService,
+  ],
 })
 export class AccountsWalletModule {}

@@ -8,6 +8,7 @@ export interface EventBusPort {
   subscribe<T extends DomainEvent>(
     type: T['type'],
     handler: (event: T) => Promise<void>,
+    consumerName?: string,
   ): void;
 }
 
@@ -25,6 +26,7 @@ export class InProcessEventBus implements EventBusPort {
   subscribe<T extends DomainEvent>(
     type: T['type'],
     handler: (event: T) => Promise<void>,
+    _consumerName?: string,
   ): void {
     const handlers = this.handlers.get(type) ?? [];
     handlers.push((event) => handler(event as T));

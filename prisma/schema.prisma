@@ -37,6 +37,11 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum RefundRequestStatus {
+  REQUESTED
+  APPROVED
+}
+
 enum LedgerEntryType {
   TOP_UP
   HOLD
@@ -76,12 +81,14 @@ model User {
   role              UserRole
   verificationLevel VerificationLevel @default(BASIC)
 
-  wallet        Wallet?
-  payments      Payment[]      @relation("CustomerPayments")
-  agentPayments Payment[]      @relation("AgentPayments")
-  commissions   Commission[]   @relation("AgentCommissions")
-  notifications Notification[]
-  auditLogs     AuditLog[]     @relation("AuditActor")
+  wallet                 Wallet?
+  payments               Payment[]       @relation("CustomerPayments")
+  agentPayments          Payment[]       @relation("AgentPayments")
+  commissions            Commission[]    @relation("AgentCommissions")
+  notifications          Notification[]
+  auditLogs              AuditLog[]      @relation("AuditActor")
+  refundRequestsMade     RefundRequest[] @relation("RefundRequester")
+  refundRequestsApproved RefundRequest[] @relation("RefundApprover")
 
   @@index([role])
 }
@@ -172,6 +179,7 @@ model Payment {
   notifications             Notification[]
   settlementRecords         SettlementRecord[]
   reconciliationDifferences ReconciliationDifference[]
+  refundRequest             RefundRequest?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAtUtc])
@@ -190,6 +198,23 @@ model PaymentStatusHistory {
   payment Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
 
   @@index([paymentId, changedAtUtc])
+}
+
+model RefundRequest {
+  refundRequestId   String              @id @default(uuid()) @db.Uuid
+  paymentId         String              @unique @db.Uuid
+  requestedByUserId String              @db.Uuid
+  approvedByUserId  String?             @db.Uuid
+  reason            String
+  status            RefundRequestStatus @default(REQUESTED)
+  requestedAtUtc    DateTime            @default(now()) @db.Timestamptz(6)
+  approvedAtUtc     DateTime?           @db.Timestamptz(6)
+
+  payment   Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  requester User    @relation("RefundRequester", fields: [requestedByUserId], references: [userId], onDelete: Restrict)
+  approver  User?   @relation("RefundApprover", fields: [approvedByUserId], references: [userId], onDelete: Restrict)
+
+  @@index([status, requestedAtUtc])
 }
 
 model FeeRule {

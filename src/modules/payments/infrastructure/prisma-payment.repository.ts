@@ -6,10 +6,13 @@ import type { PaymentStatus } from '../domain/payment-status';
 import {
   DuplicatePaymentError,
   ConcurrentTransitionError,
+  RefundRequestConflictError,
+  type RefundRequestRecord,
   type PaymentRepository,
 } from '../application/payment-repository';
 import { Money } from '../../../shared/money';
 import { toDomain } from './payment-mapper';
+import { currentTransaction } from '../../../prisma/transaction-context';
 
 const COUNTED_STATUSES = [
   'FUNDS_HELD',
@@ -65,7 +68,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
     payment: Payment,
     expectedStatus: PaymentStatus,
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const saveWith = async (tx: Prisma.TransactionClient | PrismaService) => {
       const result = await tx.payment.updateMany({
         where: {
           paymentId: payment.id,
@@ -100,7 +103,14 @@ export class PrismaPaymentRepository implements PaymentRepository {
       }
 
       payment.markHistoryPersisted();
-    });
+    };
+
+    const transaction = currentTransaction();
+    if (transaction) {
+      await saveWith(transaction);
+    } else {
+      await this.prisma.$transaction(saveWith);
+    }
   }
 
   async findByReference(reference: string): Promise<Payment | null> {
@@ -160,6 +170,70 @@ export class PrismaPaymentRepository implements PaymentRepository {
     const billTotal = result._sum.billAmount ?? new Prisma.Decimal(0);
     const feeTotal = result._sum.serviceFee ?? new Prisma.Decimal(0);
     return Money.of(billTotal.add(feeTotal).toString());
+  }
+
+  async createRefundRequest(request: RefundRequestRecord): Promise<void> {
+    try {
+      await this.client().refundRequest.create({
+        data: {
+          refundRequestId: request.refundRequestId,
+          paymentId: request.paymentId,
+          requestedByUserId: request.requestedByUserId,
+          reason: request.reason,
+          status: request.status,
+          requestedAtUtc: request.requestedAtUtc,
+        },
+      });
+    } catch (error: unknown) {
+      if (this.isUniqueViolation(error)) {
+        throw new RefundRequestConflictError();
+      }
+      throw error;
+    }
+  }
+
+  async findRefundRequest(
+    paymentId: string,
+  ): Promise<RefundRequestRecord | null> {
+    const request = await this.client().refundRequest.findUnique({
+      where: { paymentId },
+    });
+    if (!request) return null;
+    return {
+      refundRequestId: request.refundRequestId,
+      paymentId: request.paymentId,
+      requestedByUserId: request.requestedByUserId,
+      approvedByUserId: request.approvedByUserId ?? undefined,
+      reason: request.reason,
+      status: request.status,
+      requestedAtUtc: request.requestedAtUtc,
+      approvedAtUtc: request.approvedAtUtc ?? undefined,
+    };
+  }
+
+  async approveRefundRequest(
+    paymentId: string,
+    approvedByUserId: string,
+    approvedAtUtc: Date,
+  ): Promise<void> {
+    const update = () =>
+      this.client().refundRequest.updateMany({
+        where: { paymentId, status: 'REQUESTED' },
+        data: {
+          status: 'APPROVED',
+          approvedByUserId,
+          approvedAtUtc,
+        },
+      });
+
+    const result = await update();
+    if (result.count !== 1) {
+      throw new RefundRequestConflictError();
+    }
+  }
+
+  private client(): Prisma.TransactionClient | PrismaService {
+    return currentTransaction() ?? this.prisma;
   }
 
   private isUniqueViolation(error: unknown): boolean {

@@ -18,7 +18,7 @@ One PostgreSQL database and one Prisma schema/migration history. Each module own
 | audit | `AuditLog` (wallet operations call `AuditPort` in the same transaction) |
 | biller-catalog | `Biller`, `BillerService` |
 | fees and commissions | `FeeRule`, `FeeTier`, `LimitConfig`, `Commission` |
-| payments | `Payment`, `PaymentStatusHistory` |
+| payments | `Payment`, `PaymentStatusHistory`, `RefundRequest` |
 | notifications | `Notification` |
 | reconciliation | `SettlementRecord`, `ReconciliationReport`, `ReconciliationDifference` |
 
@@ -73,5 +73,5 @@ Changing an owned table, a shared contract, or a seed contract requires updating
 - Cross-module tests can use targeted PostgreSQL integration tests for transactions, locks, uniqueness, and CHECK constraints while unit tests use port fakes.
 - Every module must be disciplined about Prisma model usage and can be reviewed by ownership table.
 - Transactional consistency for money is straightforward today; if a module is later extracted to its own service, its port becomes the seam and an outbox/saga can be introduced there.
-- `RefundRequest` from the Phase 2 plan is intentionally absent from this migration. Payments/Support must not rely on it until a follow-up schema/ER/migration change adds it and records the contract change.
+- `RefundRequest` was absent from the initial schema because of the Phase 1 ER conflict; D-036 resolves that conflict with an additive Payments-owned table and migration.
 - Single-database availability is a known risk. Docker Compose health checks protect startup ordering, and the planned deployment work covers backups/restarts outside this branch.

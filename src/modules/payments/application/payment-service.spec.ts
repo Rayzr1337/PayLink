@@ -1,6 +1,8 @@
 import {
   BusinessRuleError,
+  ForbiddenError,
   IdempotencyConflictError,
+  InvalidTransitionError,
   NotFoundError,
 } from '../../../shared/errors';
 import type {
@@ -10,6 +12,7 @@ import type {
 } from '../../../shared/events';
 import { InProcessEventBus } from '../../../shared/event-bus';
 import { Money } from '../../../shared/money';
+import type { TransactionRunner } from '../../../shared/transaction-runner';
 import type {
   BillerGatewayPort,
   PaymentResultPort,
@@ -93,6 +96,21 @@ async function createFixture(options: FixtureOptions = {}) {
   const commission = options.commission ?? new FakeCommission();
   const audit = options.audit ?? new InMemoryAudit();
   const clock = options.clock ?? new FixedClock(CLOCK_NOW);
+  const transactions: TransactionRunner = {
+    async run<T>(fn: () => Promise<T>): Promise<T> {
+      const restoreAudit = audit.snapshot();
+      const restoreWallet = wallet.snapshot();
+      const restorePayments = repository.snapshot();
+      try {
+        return await fn();
+      } catch (error: unknown) {
+        restorePayments();
+        restoreWallet();
+        restoreAudit();
+        throw error;
+      }
+    },
+  };
   const eventBus = new InProcessEventBus();
   const events = {
     completed: [] as PaymentCompleted[],
@@ -131,6 +149,9 @@ async function createFixture(options: FixtureOptions = {}) {
     eventBus,
     audit,
     clock,
+    wallet,
+    audit,
+    transactions,
   );
   const query = new PaymentQuery(repository);
 
@@ -153,6 +174,244 @@ async function createFixture(options: FixtureOptions = {}) {
 }
 
 describe('PaymentService.pay', () => {
+  it('calculates inquiry totals without creating a payment', async () => {
+    const fixture = await createFixture();
+
+    await expect(
+      fixture.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: { meterNumber: '12345' },
+      }),
+    ).resolves.toEqual({
+      billAmount: '100.00',
+      fee: '2.50',
+      total: '102.50',
+    });
+    expect(await fixture.repository.countCreatedSince('user-1', DAY_START)).toBe(0);
+    expect(fixture.biller.inquiryCalls).toHaveLength(1);
+    expect(fixture.fee.feeCalls).toHaveLength(1);
+  });
+
+  it('rejects inquiry for an inactive service or missing required inputs', async () => {
+    const inactive = await createFixture({
+      catalog: new FakeCatalog([
+        serviceDefinition({ active: false }),
+      ]),
+    });
+    await expect(
+      inactive.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: { meterNumber: '12345' },
+      }),
+    ).rejects.toBeInstanceOf(BusinessRuleError);
+    expect(inactive.biller.inquiryCalls).toHaveLength(0);
+
+    const fixture = await createFixture();
+    await expect(
+      fixture.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: {},
+      }),
+    ).rejects.toBeInstanceOf(BusinessRuleError);
+    expect(fixture.biller.inquiryCalls).toHaveLength(0);
+  });
+
+  it('requests and approves a completed payment refund once', async () => {
+    const fixture = await createFixture();
+    const payment = await fixture.service.pay(payCommand());
+
+    const request = await fixture.service.requestRefund(
+      payment.reference,
+      'user-1',
+      'Duplicate bill payment',
+    );
+    expect(request.status).toBe('REQUESTED');
+    await expect(
+      fixture.service.requestRefund(
+        payment.reference,
+        'user-1',
+        'Duplicate bill payment',
+      ),
+    ).rejects.toThrow();
+
+    const refunded = await fixture.service.approveRefund(
+      payment.reference,
+      'support-1',
+    );
+    expect(refunded.status).toBe(PaymentStatus.REFUNDED);
+    expect(
+      fixture.wallet.entries.filter((entry) => entry.type === 'REFUND'),
+    ).toHaveLength(1);
+    expect(
+      fixture.wallet.entries.filter((entry) => entry.type === 'FEE_INCOME'),
+    ).toHaveLength(1);
+    expect(fixture.events.refunded).toHaveLength(1);
+    await expect(
+      fixture.service.approveRefund(payment.reference, 'support-1'),
+    ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
+  it('rejects refund requests from another user and for non-completed payments', async () => {
+    const fixture = await createFixture();
+    const completed = await fixture.service.pay(payCommand());
+    await expect(
+      fixture.service.requestRefund(
+        completed.reference,
+        'another-user',
+        'wrong owner',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    fixture.biller.scriptPay({ outcome: 'ACCEPTED_ASYNC' });
+    const pending = await fixture.service.pay(
+      payCommand({ idempotencyKey: 'pending-refund' }),
+    );
+    await expect(
+      fixture.service.requestRefund(
+        pending.reference,
+        'user-1',
+        'not completed',
+      ),
+    ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
+  it('returns ordered support payment, history, ledger, and audit details', async () => {
+    const fixture = await createFixture();
+    const result = await fixture.service.pay(payCommand());
+    const payment = await fixture.service.getPayment(result.reference);
+    await fixture.audit.record({
+      actor: 'support-1',
+      action: 'REVIEW_PAYMENT',
+      entityType: 'Payment',
+      entityId: payment.id,
+      reason: 'Reviewed',
+      at: new Date('2026-12-18T10:01:00.000Z'),
+    });
+
+    const supportDetails = await fixture.service.getSupportDetails(result.reference);
+    expect(supportDetails.history.map((entry) => entry.to)).toEqual([
+      PaymentStatus.FUNDS_HELD,
+      PaymentStatus.SENT_TO_BILLER,
+      PaymentStatus.COMPLETED,
+    ]);
+    expect(supportDetails.history.map((entry) => entry.reason)).toEqual([
+      'Funds held',
+      'Sent to biller',
+      'Biller confirmed payment',
+    ]);
+    expect(supportDetails.ledger.map((entry) => entry.type)).toEqual([
+      'HOLD',
+      'CHARGE',
+      'FEE_INCOME',
+    ]);
+    expect(supportDetails.audit.map((entry) => entry.action)).toEqual([
+      'REVIEW_PAYMENT',
+    ]);
+    expect(supportDetails.payment).toMatchObject({
+      reference: result.reference,
+      userId: 'user-1',
+      billAmount: '100.00',
+      fee: '2.50',
+      total: '102.50',
+    });
+  });
+
+  it('rolls back charge and terminal state together, then retries once', async () => {
+    const fixture = await createFixture();
+    const charge = fixture.wallet.charge.bind(fixture.wallet);
+    const failingCharge = jest
+      .spyOn(fixture.wallet, 'charge')
+      .mockImplementation(async (paymentId) => {
+        await charge(paymentId);
+        throw new Error('injected charge failure');
+      });
+
+    await expect(fixture.service.pay(payCommand())).rejects.toThrow(
+      'injected charge failure',
+    );
+    const pending = await fixture.repository.findByIdempotency('user-1', 'key-1');
+    expect(pending?.status).toBe(PaymentStatus.SENT_TO_BILLER);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE')).toHaveLength(0);
+    expect((await fixture.wallet.getBalances('user-1')).held.toString()).toBe('102.50');
+
+    failingCharge.mockRestore();
+    await expect(
+      fixture.service.applyBillerResult({
+        reference: pending!.reference,
+        outcome: 'CONFIRMED',
+        source: 'RETRY',
+      }),
+    ).resolves.toBe('APPLIED');
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'CHARGE')).toHaveLength(1);
+    expect(
+      (await fixture.repository.findByReference(pending!.reference))?.status,
+    ).toBe(PaymentStatus.COMPLETED);
+  });
+
+  it('rolls back hold release and failure transitions together, then retries safely', async () => {
+    const biller = new FakeBillerGateway({
+      defaultPayResult: { outcome: 'REFUSED', reason: 'biller refusal' },
+    });
+    const fixture = await createFixture({ biller });
+    const release = fixture.wallet.releaseHold.bind(fixture.wallet);
+    const failingRelease = jest
+      .spyOn(fixture.wallet, 'releaseHold')
+      .mockImplementation(async (paymentId) => {
+        await release(paymentId);
+        throw new Error('injected release failure');
+      });
+
+    await expect(fixture.service.pay(payCommand())).rejects.toThrow(
+      'injected release failure',
+    );
+    const pending = await fixture.repository.findByIdempotency('user-1', 'key-1');
+    expect(pending?.status).toBe(PaymentStatus.SENT_TO_BILLER);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(0);
+    expect((await fixture.wallet.getBalances('user-1')).held.toString()).toBe('102.50');
+
+    failingRelease.mockRestore();
+    await fixture.service.applyBillerResult({
+      reference: pending!.reference,
+      outcome: 'REFUSED',
+      source: 'RETRY',
+    });
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'RELEASE_HOLD')).toHaveLength(1);
+    expect(
+      (await fixture.repository.findByReference(pending!.reference))?.status,
+    ).toBe(PaymentStatus.REFUNDED);
+  });
+
+  it('rolls back refund ledger and payment when approval audit fails', async () => {
+    const fixture = await createFixture();
+    const payment = await fixture.service.pay(payCommand());
+    await fixture.service.requestRefund(
+      payment.reference,
+      'user-1',
+      'Duplicate bill payment',
+    );
+    const record = fixture.audit.record.bind(fixture.audit);
+    const failingAudit = jest
+      .spyOn(fixture.audit, 'record')
+      .mockImplementation(async (entry) => {
+        await record(entry);
+        if (entry.action === 'APPROVE_PAYMENT_REFUND') {
+          throw new Error('injected audit failure');
+        }
+      });
+
+    await expect(
+      fixture.service.approveRefund(payment.reference, 'support-1'),
+    ).rejects.toThrow('injected audit failure');
+    expect(
+      (await fixture.repository.findByReference(payment.reference))?.status,
+    ).toBe(PaymentStatus.COMPLETED);
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'REFUND')).toHaveLength(0);
+
+    failingAudit.mockRestore();
+    await fixture.service.approveRefund(payment.reference, 'support-1');
+    expect(fixture.wallet.entries.filter((entry) => entry.type === 'REFUND')).toHaveLength(1);
+  });
+
   it('completes a successful payment with charge, fee income and event', async () => {
     const fixture = await createFixture();
 
