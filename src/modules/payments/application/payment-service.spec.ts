@@ -1,6 +1,8 @@
 import {
   BusinessRuleError,
+  ForbiddenError,
   IdempotencyConflictError,
+  InvalidTransitionError,
   NotFoundError,
 } from '../../../shared/errors';
 import type {
@@ -10,6 +12,7 @@ import type {
 } from '../../../shared/events';
 import { InProcessEventBus } from '../../../shared/event-bus';
 import { Money } from '../../../shared/money';
+import type { TransactionRunner } from '../../../shared/transaction-runner';
 import type {
   BillerGatewayPort,
   PaymentResultPort,
@@ -93,6 +96,7 @@ async function createFixture(options: FixtureOptions = {}) {
   const commission = options.commission ?? new FakeCommission();
   const audit = options.audit ?? new InMemoryAudit();
   const clock = options.clock ?? new FixedClock(CLOCK_NOW);
+  const transactions: TransactionRunner = { run: (fn) => fn() };
   const eventBus = new InProcessEventBus();
   const events = {
     completed: [] as PaymentCompleted[],
@@ -131,6 +135,9 @@ async function createFixture(options: FixtureOptions = {}) {
     eventBus,
     audit,
     clock,
+    wallet,
+    audit,
+    transactions,
   );
   const query = new PaymentQuery(repository);
 
@@ -153,6 +160,107 @@ async function createFixture(options: FixtureOptions = {}) {
 }
 
 describe('PaymentService.pay', () => {
+  it('calculates inquiry totals without creating a payment', async () => {
+    const fixture = await createFixture();
+
+    await expect(
+      fixture.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: { meterNumber: '12345' },
+      }),
+    ).resolves.toEqual({
+      billAmount: '100.00',
+      fee: '2.50',
+      total: '102.50',
+    });
+    expect(await fixture.repository.countCreatedSince('user-1', DAY_START)).toBe(0);
+    expect(fixture.biller.inquiryCalls).toHaveLength(1);
+    expect(fixture.fee.feeCalls).toHaveLength(1);
+  });
+
+  it('rejects inquiry for an inactive service or missing required inputs', async () => {
+    const inactive = await createFixture({
+      catalog: new FakeCatalog([
+        serviceDefinition({ active: false }),
+      ]),
+    });
+    await expect(
+      inactive.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: { meterNumber: '12345' },
+      }),
+    ).rejects.toBeInstanceOf(BusinessRuleError);
+    expect(inactive.biller.inquiryCalls).toHaveLength(0);
+
+    const fixture = await createFixture();
+    await expect(
+      fixture.service.inquiry({
+        serviceId: 'service-1',
+        customerInputs: {},
+      }),
+    ).rejects.toBeInstanceOf(BusinessRuleError);
+    expect(fixture.biller.inquiryCalls).toHaveLength(0);
+  });
+
+  it('requests and approves a completed payment refund once', async () => {
+    const fixture = await createFixture();
+    const payment = await fixture.service.pay(payCommand());
+
+    const request = await fixture.service.requestRefund(
+      payment.reference,
+      'user-1',
+      'Duplicate bill payment',
+    );
+    expect(request.status).toBe('REQUESTED');
+    await expect(
+      fixture.service.requestRefund(
+        payment.reference,
+        'user-1',
+        'Duplicate bill payment',
+      ),
+    ).rejects.toThrow();
+
+    const refunded = await fixture.service.approveRefund(
+      payment.reference,
+      'support-1',
+    );
+    expect(refunded.status).toBe(PaymentStatus.REFUNDED);
+    expect(
+      fixture.wallet.entries.filter((entry) => entry.type === 'REFUND'),
+    ).toHaveLength(1);
+    expect(
+      fixture.wallet.entries.filter((entry) => entry.type === 'FEE_INCOME'),
+    ).toHaveLength(1);
+    expect(fixture.events.refunded).toHaveLength(1);
+    await expect(
+      fixture.service.approveRefund(payment.reference, 'support-1'),
+    ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
+  it('rejects refund requests from another user and for non-completed payments', async () => {
+    const fixture = await createFixture();
+    const completed = await fixture.service.pay(payCommand());
+    await expect(
+      fixture.service.requestRefund(
+        completed.reference,
+        'another-user',
+        'wrong owner',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    fixture.biller.scriptPay({ outcome: 'ACCEPTED_ASYNC' });
+    const pending = await fixture.service.pay(
+      payCommand({ idempotencyKey: 'pending-refund' }),
+    );
+    await expect(
+      fixture.service.requestRefund(
+        pending.reference,
+        'user-1',
+        'not completed',
+      ),
+    ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
   it('completes a successful payment with charge, fee income and event', async () => {
     const fixture = await createFixture();
 
