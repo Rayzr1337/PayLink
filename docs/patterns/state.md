@@ -34,11 +34,21 @@ Payment status transitions are strict and financially significant: only the tran
 
 ## AI refactoring prompt (paste exactly)
 
-TODO for Eyad.
+The preserved implementation prompt is [`docs/prompts/slice-3-4-payments-core.md`](../prompts/slice-3-4-payments-core.md). It specifies the eight payment statuses, the allowed transition list, the `UNKNOWN -> REFUNDED` prohibition, the domain entity/history behavior, and the full state-machine test matrix. No separate refactor-only prompt or transcript of the AI's answer was preserved.
 
 ## Critique: what was wrong, unnecessary, or risky
 
-TODO for Eyad.
+Evidence is limited to repository history and the process log; there is no preserved answer transcript to critique. The pre-refactor implementation is present at commit `1d8084b` (`feat: payment state (green)`), and the refactor commit `ac491a8` changes `payment-state.ts` only (68 lines changed). The original pre-State baseline is `008b15c` (database foundation); it contains no `src/modules/payments` files, so there is no earlier payment implementation to compare or characterize.
+
+The final state classes and transition matrix match the preserved prompt and tests. One concrete limitation in the surrounding entity is that `Payment.transitionTo` stamps history with `new Date()` rather than the injected `ClockPort`; this makes history timestamps less deterministic in tests. It was not changed here because it is outside this documentation update and the historical prompt did not require a clock in the domain entity.
+
+## Evidence and code references
+
+- Red test: [`8883ce2`](https://github.com/Rayzr1337/PayLink/commit/8883ce2e49e3d998a28d18260b961afe88c15d43).
+- Green implementation: [`1d8084b`](https://github.com/Rayzr1337/PayLink/commit/1d8084b0016e4bb2f7f19519cba951d9d93ce454).
+- Refactor: [`ac491a8`](https://github.com/Rayzr1337/PayLink/commit/ac491a83dbad035eb3cfeff3818a7b9a5e1495fa).
+- Current code: [`payment-state.ts`](../../src/modules/payments/domain/payment-state.ts), [`payment.ts`](../../src/modules/payments/domain/payment.ts), [`payment.spec.ts`](../../src/modules/payments/domain/payment.spec.ts).
+- The process-log entry for the original slices summarizes the implementation and its tests; the exact refactor response itself is not preserved.
 
 ## Folders
 

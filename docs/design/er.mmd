@@ -10,6 +10,9 @@ erDiagram
     BillerService ||--o{ Payment : selected_for
     Payment o|--o{ LedgerEntry : may_create
     Payment ||--|{ PaymentStatusHistory : has
+    Payment ||--o| RefundRequest : requests
+    User ||--o{ RefundRequest : requests
+    User o|--o{ RefundRequest : approves
     Biller o|--o{ FeeRule : configures
     BillerService o|--o{ FeeRule : configures
     FeeRule ||--o{ FeeTier : has
@@ -96,6 +99,17 @@ erDiagram
         string status
         string reason
         datetime changedAtUtc
+    }
+
+    RefundRequest {
+        string refundRequestId PK
+        string paymentId FK,UK
+        string requestedByUserId FK
+        string approvedByUserId FK "nullable"
+        string reason
+        string status
+        datetime requestedAtUtc
+        datetime approvedAtUtc "nullable"
     }
 
     %% CHECK: exactly one of billerId or billerServiceId is set; endAtUtc is null or after startAtUtc.
