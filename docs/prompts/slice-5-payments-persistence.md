@@ -1,0 +1,28 @@
+Role: Senior NestJS/Prisma engineer in the PayLink repo (NestJS 11, Prisma 7 with the prisma-client generator, CommonJS output in generated/prisma, Node 24, PostgreSQL from docker compose, Jest).
+
+Context: Phase 2, slice 5 (Payments persistence). Branch feat/payments-persistence from main. First read prisma/schema.prisma, prisma/seed.ts, src/prisma/prisma.service.ts, src/modules/payments (domain, application, testing), src/shared/index.ts, docs/CONTRACTS.md, docs/decisions.md, docs/adr/003-data-ownership.md. Follow the import and style conventions already in src/prisma. Do not change src/shared signatures or the in-memory repository's behavior.
+
+Task: create src/modules/payments/infrastructure and src/modules/payments/payments.module.ts.
+
+1. Schema check first. The domain needs these on Payment: reference, userId, agentUserId (nullable), service link, billerCode (or derivable through the service's biller), channel, idempotencyKey, requestHash, billAmount, fee, customerInputs (JSON object), status, billerReference (nullable). If requestHash or billerReference is missing, add the columns with `npx prisma migrate dev --name payment_request_hash` (start the database with `docker compose up -d db` and use DATABASE_URL from .env). If the database is not reachable, STOP and report that instead of hand-writing SQL. Update docs/design/er.mmd and add a docs/CONTRACTS.md row for any schema change. Do not touch other tables.
+2. payment-mapper.ts: explicit two-way maps between the domain PaymentStatus enum and the Prisma enum (no casts), Prisma Decimal to Money via Money.of(value.toString()) and back via money.toString(), and rehydration of a Payment with its persisted history (add an additive static Payment.restore(...) in the domain if none exists; keep existing methods unchanged).
+3. prisma-payment.repository.ts implementing PaymentRepository with PrismaService:
+   - create(payment): one $transaction inserting the Payment and its pending history rows. A unique violation on (userId, idempotencyKey) throws DuplicatePaymentError. Mark history persisted.
+   - save(payment, expectedStatus): one $transaction: updateMany with where {id, status: expectedStatus} (compare-and-set); count 0 throws ConcurrentTransitionError; then insert pending history rows (reason required, D-004); mark history persisted.
+   - findByReference, findByIdempotency (history ordered by createdAt then id), countCreatedSince, sumTotalsSince (aggregate billAmount and fee over FUNDS_HELD, SENT_TO_BILLER, UNKNOWN, COMPLETED only).
+4. prisma-payment-query.ts implementing PaymentQueryPort (countAttemptsSince, sumSpentToday) over the repository methods.
+5. payments.module.ts: imports PrismaModule; provides PaymentService, PAYMENT_REPOSITORY (Prisma repository), PAYMENT_QUERY_PORT, and PAYMENT_RESULT_PORT (useExisting PaymentService); exports them. Do NOT add controllers and do NOT import this module into AppModule (other ports are not wired yet; that is slice 6).
+6. Integration tests (files named *.int-spec.ts so `npm test` ignores them; add npm script "test:int": "jest --runInBand --testRegex '\\.int-spec\\.ts$'"): require a seeded database; read ids from prisma/seed.ts constants; create test users and wallets with unique phones and clean only the rows you created (delete Payment and PaymentStatusHistory rows between tests). Cover: create and reload round trip with Decimal precision (e.g. 123.45 and 2.50), history persisted in order with reasons, unique idempotency violation maps to DuplicatePaymentError, compare-and-set (two concurrent saves from the same expected status via Promise.all: exactly one succeeds, the other throws ConcurrentTransitionError), counts and sums respect the status filter and the time window, and the full PaymentService flow on real Postgres with the fakes from src/shared/testing: hard case 1 (same idempotency key via Promise.all gives one Payment row and one HOLD in the fake wallet) and hard case 6 (two simultaneous CONFIRMED results give one COMPLETED and one IGNORED_DUPLICATE).
+
+Constraints: no comments in code; class-based; Money only (never number); exact names above; additive edits; do not edit .github/workflows (CI changes belong to David, so note the needed Postgres service and `npm run test:int` step in docs/CONTRACTS.md and docs/process-log.md instead); no new dependencies; do not commit the untracked agent folders or PDFs.
+Commits: write the integration tests first (red commit), then the repository and mapper (green), then refactor. Other files one commit each. End every commit message with "(AI: opencode)". Do not push.
+
+Logging before the final commit:
+- Save this prompt verbatim to docs/prompts/slice-5-payments-persistence.md.
+- docs/prompt-log.md: append one row in the existing 7-column format (<br> for line breaks): date today, Author Eyad, Stage Code, Tool "opencode (state the model you run as)", Prompt = the Role, Context and Task header lines plus "Full prompt: docs/prompts/slice-5-payments-persistence.md", Summary of answer, Verdict listing truthfully every mistake you made and corrected, ending "Pending: Eyad's review".
+- docs/decisions.md: continue from the last D-number for each decision you make (compare-and-set via updateMany, history written in the same transaction, aggregate filter, any schema change).
+- docs/CONTRACTS.md: dated row for the persistence adapters, the test:int script, and the CI step David must add.
+- docs/process-log.md: dated entry under Eyad.
+
+Verification: npm run lint, npm test, npm run build, and npm run test:int all pass (database running). Report the number of unit and integration tests.
+Output: files created, tests run, schema changes (if any), deviations, open questions. Do not push.
