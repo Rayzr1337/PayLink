@@ -8,6 +8,24 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: paylink
+          POSTGRES_DB: paylink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U paylink -d paylink_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://paylink:paylink@localhost:5432/paylink_test?schema=public
+
     steps:
       - uses: actions/checkout@v4
 
@@ -16,21 +34,68 @@ jobs:
           node-version: 24
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install mock-billers dependencies
+        run: npm --prefix mock-billers ci
 
       - name: Generate Prisma client
         run: npx prisma generate
-        env:
-          DATABASE_URL: postgresql://ci:ci@localhost:5432/paylink?schema=public
+
+      - name: Run database migrations
+        run: npx prisma migrate deploy
+
+      - name: Seed database
+        run: npx prisma db seed
 
       - name: Lint
         run: npm run lint
 
-      - name: Test
-        run: npm test -- --ci
+      - name: Run unit & integration tests with coverage
+        run: npm run test:cov -- --ci --coverageReporters=text --coverageReporters=json-summary
 
-      - name: Build
+      - name: Enforce 70% domain coverage gate
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const summary = JSON.parse(fs.readFileSync("coverage/coverage-summary.json", "utf8"));
+            const domainEntries = Object.entries(summary).filter(([file]) =>
+              file.replace(/\\\\/g, "/").includes("/src/modules/") && file.replace(/\\\\/g, "/").includes("/domain/")
+            );
+            if (domainEntries.length === 0) {
+              console.log("No src/modules/*/domain/* files yet; skipping domain coverage gate.");
+              process.exit(0);
+            }
+            let covered = 0;
+            let total = 0;
+            for (const [file, metrics] of domainEntries) {
+              covered += metrics.lines.covered;
+              total += metrics.lines.total;
+              console.log(file, "lines:", metrics.lines.pct + "%");
+            }
+            const pct = total === 0 ? 100 : (covered / total) * 100;
+            console.log("Total domain line coverage:", pct.toFixed(2) + "%");
+            if (pct < 70) {
+              console.error("Domain line coverage is below 70%!");
+              process.exit(1);
+            }
+          '
+
+      - name: Test mock-billers
+        run: npm --prefix mock-billers test
+
+      - name: Run e2e tests against Postgres
+        run: npm run test:e2e
+
+      - name: Build app
         run: npm run build
 
-      - name: Build Docker image
-        run: docker build -t paylink:ci .
+      - name: Build mock-billers
+        run: npm --prefix mock-billers run build
+
+      - name: Build Docker images (app, worker, mock-billers)
+        run: |
+          docker build -t paylink-app:ci .
+          docker build -f Dockerfile.worker -t paylink-worker:ci .
+          docker build -t paylink-mock-billers:ci ./mock-billers
