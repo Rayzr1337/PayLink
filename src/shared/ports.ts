@@ -38,6 +38,7 @@ export interface WalletPort {
     amount: Money;
     source: 'CARD' | 'AGENT_CASH';
     actorId: string;
+    idempotencyKey: string;
   }): Promise<void>;
 }
 
@@ -124,6 +125,38 @@ export interface AuditPort {
   }): Promise<void>;
 }
 
+export interface AuditEntryView {
+  id: string;
+  actor: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  reason: string;
+  details?: Record<string, unknown>;
+  at: string;
+}
+
+export interface AuditQueryPort {
+  findByEntity(input: {
+    entityType: string;
+    entityId: string;
+  }): Promise<AuditEntryView[]>;
+}
+
+export interface LedgerEntryView {
+  id: string;
+  walletId: string;
+  type: string;
+  availableDelta: string;
+  heldDelta: string;
+  paymentId?: string;
+  createdAt: string;
+}
+
+export interface LedgerQueryPort {
+  listEntriesByPayment(paymentId: string): Promise<LedgerEntryView[]>;
+}
+
 export interface CommissionPort {
   credit(input: {
     agentUserId: string;
@@ -140,6 +173,8 @@ export const PAYMENT_QUERY_PORT = Symbol('PAYMENT_QUERY_PORT');
 export const BILLER_GATEWAY_PORT = Symbol('BILLER_GATEWAY_PORT');
 export const PAYMENT_RESULT_PORT = Symbol('PAYMENT_RESULT_PORT');
 export const AUDIT_PORT = Symbol('AUDIT_PORT');
+export const AUDIT_QUERY_PORT = Symbol('AUDIT_QUERY_PORT');
+export const LEDGER_QUERY_PORT = Symbol('LEDGER_QUERY_PORT');
 export const COMMISSION_PORT = Symbol('COMMISSION_PORT');
 export const EVENT_BUS_PORT = Symbol('EVENT_BUS_PORT');
 export const CLOCK_PORT = Symbol('CLOCK_PORT');
