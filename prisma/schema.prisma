@@ -94,12 +94,13 @@ model Wallet {
 }
 
 model LedgerEntry {
-  ledgerEntryId String          @id @default(uuid()) @db.Uuid
-  walletId      String          @db.Uuid
-  paymentId     String?         @db.Uuid
-  type          LedgerEntryType
-  amount        Decimal         @db.Decimal(18, 2)
-  createdAtUtc  DateTime        @default(now()) @db.Timestamptz(6)
+  ledgerEntryId  String          @id @default(uuid()) @db.Uuid
+  walletId       String          @db.Uuid
+  paymentId      String?         @db.Uuid
+  idempotencyKey String?
+  type           LedgerEntryType
+  amount         Decimal         @db.Decimal(18, 2)
+  createdAtUtc   DateTime        @default(now()) @db.Timestamptz(6)
 
   wallet    Wallet     @relation(fields: [walletId], references: [walletId], onDelete: Restrict)
   payment   Payment?   @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
@@ -108,6 +109,7 @@ model LedgerEntry {
   // A retried operation cannot double-apply the same money movement for a payment.
   // paymentId is nullable, so multiple wallet-level entries (e.g. TOP_UP) remain allowed.
   @@unique([paymentId, type])
+  @@unique([walletId, idempotencyKey])
   @@index([walletId, createdAtUtc])
   @@index([paymentId])
 }
@@ -262,6 +264,7 @@ model AuditLog {
   whenUtc       DateTime @default(now()) @db.Timestamptz(6)
   what          String
   why           String
+  details       Json?
   entityType    String
   entityId      String
 

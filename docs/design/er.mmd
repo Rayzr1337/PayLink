@@ -2,6 +2,7 @@ erDiagram
     User ||--|| Wallet : owns
     Wallet ||--o{ LedgerEntry : has
     %% LedgerEntry is insert-only; UNIQUE (paymentId, type) prevents double-applying a movement for one payment.
+    %% UNIQUE (walletId, idempotencyKey) deduplicates top-ups; idempotencyKey is nullable, so existing and multiple NULL entries remain allowed.
     %% paymentId is nullable, so multiple wallet-level entries (for example TOP_UP) are allowed.
     User ||--o{ Payment : customer
     User o|--o{ Payment : agent
@@ -46,6 +47,7 @@ erDiagram
         string ledgerEntryId PK
         string walletId FK
         string paymentId FK "nullable"
+        string idempotencyKey "nullable"
         string type
         decimal amount
         datetime createdAtUtc
@@ -144,6 +146,7 @@ erDiagram
         datetime whenUtc
         string what
         string why
+        json details "nullable"
         string entityType
         string entityId
     }
