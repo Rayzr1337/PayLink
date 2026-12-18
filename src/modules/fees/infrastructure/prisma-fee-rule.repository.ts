@@ -8,6 +8,7 @@ import type {
   UpdateLimitConfigInput,
   VerificationLevelValue,
 } from '../application/fee-rule.repository';
+import { formatFeeRuleValue } from '../application/fee-rule-value';
 import {
   mapPrismaFeeRuleToData,
   mapPrismaLimitConfigToData,
@@ -86,12 +87,7 @@ export class PrismaFeeRuleRepository implements FeeRuleRepository {
         });
       }
 
-      const value =
-        input.type === 'FIXED'
-          ? input.amount.toString()
-          : input.type === 'PERCENTAGE'
-            ? input.percentage
-            : '0.00';
+      const value = formatFeeRuleValue(input);
 
       return tx.feeRule.update({
         where: { feeRuleId: input.feeRuleId },

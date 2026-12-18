@@ -12,10 +12,7 @@ import {
   IdempotencyConflictError,
   NotFoundError,
 } from '../../../shared/errors';
-import {
-  InvalidFeeWindowError,
-  UnknownBillerFeeRuleError,
-} from '../domain/fee-calculator';
+import { UnknownBillerFeeRuleError } from '../domain/fee-calculator';
 
 @Catch(DomainError)
 export class FeesDomainExceptionFilter implements ExceptionFilter {
@@ -66,13 +63,8 @@ export class FeesDomainExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    const status =
-      exception instanceof InvalidFeeWindowError
-        ? HttpStatus.UNPROCESSABLE_ENTITY
-        : HttpStatus.UNPROCESSABLE_ENTITY;
-
-    response.status(status).json({
-      statusCode: status,
+    response.status(HttpStatus.UNPROCESSABLE_ENTITY).json({
+      statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
       code: exception.code,
       reason: exception.message,
       message: exception.message,
