@@ -1,4 +1,8 @@
 import { Money } from '../../../../shared';
+import {
+  loadBillerConfig,
+  type ElectroCoApiVersion,
+} from '../../../../shared/config/biller.config';
 import type {
   BillerAdapter,
   BillerHttpClient,
@@ -8,16 +12,33 @@ import type {
   BillerStatusQueryInput,
   BillerStatusQueryResult,
 } from '../../domain/biller-adapter.interface';
+import { ElectroCoV2Adapter } from './electroco-v2.adapter';
+
+export interface ElectroCoAdapterOptions {
+  version?: ElectroCoApiVersion;
+  secret?: string;
+}
 
 export class ElectroCoAdapter implements BillerAdapter {
   readonly billerCode = 'ELECTROCO';
+  private readonly v2Adapter: ElectroCoV2Adapter | null;
 
   constructor(
     private readonly http: BillerHttpClient,
     private readonly baseUrl: string,
-  ) {}
+    options?: ElectroCoAdapterOptions,
+  ) {
+    const config = loadBillerConfig();
+    const version = options?.version ?? config.electroCoApiVersion;
+    const secret = options?.secret ?? config.electroCoV2Secret;
+    this.v2Adapter =
+      version === 'v2' ? new ElectroCoV2Adapter(http, baseUrl, secret) : null;
+  }
 
   async inquiry(input: BillerInquiryInput): Promise<{ amountDue: Money }> {
+    if (this.v2Adapter) {
+      return this.v2Adapter.inquiry(input);
+    }
     const res = await this.http.request({
       url: `${this.baseUrl}/electroco/v1/inquiry`,
       method: 'POST',
@@ -34,6 +55,9 @@ export class ElectroCoAdapter implements BillerAdapter {
   }
 
   async pay(input: BillerPayInput): Promise<BillerPayResult> {
+    if (this.v2Adapter) {
+      return this.v2Adapter.pay(input);
+    }
     const res = await this.http.request({
       url: `${this.baseUrl}/electroco/v1/pay`,
       method: 'POST',
@@ -71,6 +95,9 @@ export class ElectroCoAdapter implements BillerAdapter {
   async queryStatus(
     input: BillerStatusQueryInput,
   ): Promise<BillerStatusQueryResult> {
+    if (this.v2Adapter) {
+      return this.v2Adapter.queryStatus(input);
+    }
     const res = await this.http.request({
       url: `${this.baseUrl}/electroco/v1/payments/${encodeURIComponent(input.reference)}`,
       method: 'GET',

@@ -16,6 +16,14 @@
 - Verified: `npm run lint`, `npm test -- --runInBand` (5 suites, 19 tests passed), and `npm run build` all pass; Jest coverage for `src/shared/money.ts` is 97.43% statements, 95.23% branches, 100% functions, and 97.43% lines (line 91 invalid-type branch not directly exercised); no new code comments and `@nestjs/common` is imported only by `clock.ts` and `event-bus.ts`.
 - Next: Eyad reviews this slice and the branch is not pushed; consume the shared contracts/fakes in the next Phase 2 modules (Payment Processing with the State pattern), and resolve the earlier seed placeholders and `RefundRequest` decision.
 
+## David — 2026-12-18
+
+- Finished: shipped the ElectroCo v2 change request on a separate branch `feat/electroco-v2` (based on `feat/biller-integration`) with TDD commits e5333a7 (red), fc9b569 (green), b768fad (refactor), plus `docs/change-request-electroco-v2.md`; v1 remains the default through `ELECTROCO_API_VERSION`.
+- Blocked/constraints: local `main` does not yet contain the unmerged v1 branches, so `git diff --stat main...feat/electroco-v2` currently shows the whole v1 stack; the change-request-only diff is `git diff --stat feat/biller-integration...feat/electroco-v2` (8 files, only the ElectroCo adapter folder, mock v2 routes, and config).
+- Changed for others: `mock-billers` now exposes signed `/electroco/v2/*` endpoints and reads `ELECTROCO_V2_SECRET`; `docker-compose.yml` and `.env.example` document `ELECTROCO_API_VERSION` and `ELECTROCO_V2_SECRET`; no non-ElectroCo module was modified (proof in the change-request doc).
+- Verified: v2 spec 5/5 passed, mock-billers 4/4 passed, `npm run lint` and `npm run build` passed; conversion guards cover negative and non-integer piasters, and long mock delays no longer keep the process alive after client timeouts.
+- Next: add the `main`-only self-hosted deploy job with `previous` image tagging and `/health` rollback, write `docs/deploy.md`, pattern notes, and remaining prompt/process log entries.
+
 ## Eyad — 2026-12-18
 
 - Finished: implemented Payments core slices 3-4 under `src/modules/payments`: `PaymentStatus`, State pattern (`PaymentState` + one class per status), `Payment` entity with history/`pendingHistory`, `PaymentRepository`/`PAYMENT_REPOSITORY` with `DuplicatePaymentError` and `ConcurrentTransitionError`, `InMemoryPaymentRepository` plus `PaymentQuery` (`PaymentQueryPort`), and `PaymentService` implementing `PaymentResultPort` (pay flow, biller outcomes, idempotency, compare-and-set races, `applyBillerResult`, `getByReference`), with 32 new Jest tests (8 domain state + 24 PaymentService).
