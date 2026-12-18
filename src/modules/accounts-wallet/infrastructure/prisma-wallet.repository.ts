@@ -157,12 +157,13 @@ export class PrismaWalletRepository
   private toLedgerEntryView(row: LedgerEntryRow): LedgerEntryView {
     const record = this.toRecord(row);
     const effect = getLedgerEntryEffect(record.type);
+    const deltas = this.applyEffect(record.amount, effect);
     return {
       id: record.ledgerEntryId,
       walletId: record.walletId,
       type: record.type,
-      availableDelta: this.applyEffect(record.amount, effect).available,
-      heldDelta: this.applyEffect(record.amount, effect).held,
+      availableDelta: deltas.available,
+      heldDelta: deltas.held,
       ...(record.paymentId !== null ? { paymentId: record.paymentId } : {}),
       createdAt: record.createdAtUtc.toISOString(),
     };
