@@ -1,13 +1,18 @@
-import { Module, type INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AuthGuard } from '../../accounts-wallet/api/auth/auth.guard';
 import { RolesGuard } from '../../accounts-wallet/api/auth/roles.guard';
+import { DomainExceptionFilter } from '../../accounts-wallet/api/filters/domain-exception.filter';
 import type { UserRecord } from '../../accounts-wallet/application/ports/user-repository.port';
 import { PaymentStatus } from '../domain/payment-status';
 import { PaymentService } from '../application/payment-service';
 import { PaymentsController } from './payments.controller';
+import {
+  BusinessRuleError,
+  IdempotencyConflictError,
+} from '../../../shared/errors';
 
 const CUSTOMER_ID = '00000000-0000-4000-8000-000000000001';
 const AGENT_ID = '00000000-0000-4000-8000-000000000002';
@@ -61,11 +66,10 @@ describe('PaymentsController', () => {
       controllers: [PaymentsController],
       providers: [
         RolesGuard,
-        { provide: AuthGuard, useValue: { canActivate: jest.fn() } },
         { provide: PaymentService, useValue: paymentService },
       ],
     })
-      .overrideProvider(AuthGuard)
+      .overrideGuard(AuthGuard)
       .useValue({
         canActivate: (context: {
           switchToHttp(): { getRequest(): { headers: Record<string, string>; user?: UserRecord } };
@@ -78,10 +82,13 @@ describe('PaymentsController', () => {
       })
       .compile();
     app = moduleRef.createNestApplication();
+    app.useGlobalFilters(new DomainExceptionFilter());
     await app.init();
   });
 
-  afterEach(async () => app.close());
+  afterEach(async () => {
+    if (app) await app.close();
+  });
 
   it('returns inquiry totals and rejects missing required inputs through the application service', async () => {
     await request(app.getHttpServer())
@@ -136,6 +143,99 @@ describe('PaymentsController', () => {
       .set('Idempotency-Key', 'payment-key')
       .send(body)
       .expect(200);
+  });
+
+  it('keeps new rejected payments at 201 and maps domain errors and unexpected errors safely', async () => {
+    paymentService.payWithOutcome.mockResolvedValueOnce({
+      created: true,
+      result: { reference: 'r', status: PaymentStatus.REJECTED },
+    });
+    await request(app.getHttpServer())
+      .post('/payments')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .set('Idempotency-Key', 'rejected-key')
+      .send({
+        serviceId: 'service-1',
+        customerInputs: { account: '123' },
+        billAmount: '100.00',
+      })
+      .expect(201);
+
+    paymentService.inquiry.mockRejectedValueOnce(
+      new BusinessRuleError('SERVICE_INACTIVE', 'Service is inactive'),
+    );
+    const mapped = await request(app.getHttpServer())
+      .post('/payments/inquiry')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .send({ serviceId: 'service-1', customerInputs: { account: '123' } })
+      .expect(422);
+    expect(mapped.body).toMatchObject({
+      code: 'BUSINESS_RULE',
+      rule: 'SERVICE_INACTIVE',
+      reason: 'Service is inactive',
+    });
+
+    paymentService.payWithOutcome.mockRejectedValueOnce(
+      new IdempotencyConflictError(),
+    );
+    await request(app.getHttpServer())
+      .post('/payments')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .set('Idempotency-Key', 'conflict-key')
+      .send({
+        serviceId: 'service-1',
+        customerInputs: { account: '123' },
+        billAmount: '100.00',
+      })
+      .expect(409);
+
+    paymentService.inquiry.mockRejectedValueOnce(
+      new Error('private database connection detail'),
+    );
+    const unexpected = await request(app.getHttpServer())
+      .post('/payments/inquiry')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .send({ serviceId: 'service-1', customerInputs: { account: '123' } })
+      .expect(500);
+    expect(JSON.stringify(unexpected.body)).not.toContain(
+      'private database connection detail',
+    );
+  });
+
+  it('enforces refund-request and approval roles', async () => {
+    await request(app.getHttpServer())
+      .post('/payments/ref-1/refund-requests')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .send({ reason: 'duplicate payment' })
+      .expect(201);
+    expect(paymentService.requestRefund).toHaveBeenCalledWith(
+      'ref-1',
+      CUSTOMER_ID,
+      'duplicate payment',
+    );
+
+    await request(app.getHttpServer())
+      .post('/payments/ref-1/refund-requests')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'AGENT')
+      .send({ reason: 'not a customer request' })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post('/support/payments/ref-1/refund-approval')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'CUSTOMER')
+      .expect(403);
+    await request(app.getHttpServer())
+      .post('/support/payments/ref-1/refund-approval')
+      .set('x-user-id', CUSTOMER_ID)
+      .set('x-test-role', 'ADMIN')
+      .expect(201);
   });
 
   it('allows agent on-behalf payments and rejects other roles', async () => {
