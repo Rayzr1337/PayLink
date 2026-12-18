@@ -29,13 +29,16 @@ Actual change-request scope (v1 integration base -> v2 branch):
 $ git diff --stat feat/biller-integration...feat/electroco-v2
  .env.example                                       |   2 +
  docker-compose.yml                                 |   3 +
+ docs/change-request-electroco-v2.md                | 145 +++++++++++++++++++++
+ docs/process-log.md                                |   8 ++
+ docs/prompt-log.md                                 |   2 +
  mock-billers/src/index.ts                          |   1 +
  mock-billers/src/routes/electroco.ts               | 113 +++++++++++++++-
  mock-billers/src/state.ts                          |   4 +-
  .../electroco/electroco-v2.adapter.ts              | 133 ++++++++++++++++++
  .../electroco/electroco-v2.spec.ts                 | 148 +++++++++++++++++++++
  .../infrastructure/electroco/electroco.adapter.ts  |  29 +++-
- 8 files changed, 430 insertions(+), 3 deletions(-)
+ 11 files changed, 585 insertions(+), 3 deletions(-)
 ```
 
 Requested command `git diff --stat main...feat/electroco-v2`: in this local clone `main` still points at `origin/main` (`b0b3839`) and does not yet contain the unmerged v1 branch (`feat/mock-billers`, `ci/pipeline`, `feat/biller-integration`). Once the v1 PR is merged, `main` is the same base as `feat/biller-integration` and the command above is the `main...feat/electroco-v2` result. The literal command run before that merge is shown below for completeness; every extra file in it comes from the v1 stack, not from this change request.
@@ -46,6 +49,9 @@ $ git diff --stat main...feat/electroco-v2
  .github/workflows/ci.yml                           |  81 +-
  Dockerfile.worker                                  |  17 +
  docker-compose.yml                                 |  20 +
+ docs/change-request-electroco-v2.md                | 145 +++++++++++++++++++++
+ docs/process-log.md                                |   8 ++
+ docs/prompt-log.md                                 |   2 +
  jest.config.ts                                     |   7 +
  mock-billers/.dockerignore                         |   4 +
  mock-billers/.gitignore                            |   3 +
@@ -85,7 +91,7 @@ $ git diff --stat main...feat/electroco-v2
  .../infrastructure/topupnet/topupnet.adapter.ts    |  73 ++
  src/shared/config/biller.config.ts                 |  40 +
  test/app.e2e-spec.ts                               |   8 +-
- 43 files changed, 4102 insertions(+), 13 deletions(-)
+ 46 files changed, 4257 insertions(+), 13 deletions(-)
 ```
 
 ## Proof that no other module was touched
