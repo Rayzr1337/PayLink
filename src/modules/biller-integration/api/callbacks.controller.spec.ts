@@ -1,4 +1,4 @@
-import { Global, Module, type INestApplication } from '@nestjs/common';
+import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types';
@@ -10,7 +10,8 @@ import {
   type PaymentResultPort,
 } from '../../../shared';
 import { BILLER_CONFIG } from '../../../shared/config/biller.config';
-import { BillerIntegrationModule } from '../biller-integration.module';
+import { BillerGatewayModule } from '../biller-gateway.module';
+import { CallbacksController } from './callbacks.controller';
 
 class RecordingPaymentResult implements PaymentResultPort {
   private readonly seen = new Set<string>();
@@ -39,15 +40,12 @@ describe('TopUpNet CallbacksController (Hard case #6)', () => {
   beforeEach(async () => {
     paymentResult = new RecordingPaymentResult();
 
-    @Global()
-    @Module({
-      providers: [{ provide: PAYMENT_RESULT_PORT, useValue: paymentResult }],
-      exports: [PAYMENT_RESULT_PORT],
-    })
-    class TestPaymentResultModule {}
-
     const moduleRef = await Test.createTestingModule({
-      imports: [TestPaymentResultModule, BillerIntegrationModule],
+      imports: [BillerGatewayModule],
+      controllers: [CallbacksController],
+      providers: [
+        { provide: PAYMENT_RESULT_PORT, useValue: paymentResult },
+      ],
     })
       .overrideProvider(BILLER_CONFIG)
       .useValue({
@@ -68,7 +66,7 @@ describe('TopUpNet CallbacksController (Hard case #6)', () => {
     await app.close();
   });
 
-  it('provides BILLER_GATEWAY_PORT from BillerIntegrationModule', () => {
+  it('provides BILLER_GATEWAY_PORT from BillerGatewayModule', () => {
     expect(gateway).toBeDefined();
     expect(Money.of('10.00').toString()).toBe('10.00');
   });

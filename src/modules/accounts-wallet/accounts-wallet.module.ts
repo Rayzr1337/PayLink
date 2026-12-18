@@ -56,6 +56,7 @@ import { PrismaAccountStatusPort } from './infrastructure/prisma-account-status.
     LEDGER_QUERY_PORT,
     TRANSACTION_RUNNER,
     ACCOUNT_STATUS_PORT,
+    USER_REPOSITORY,
     AuthGuard,
     RolesGuard,
     WalletService,

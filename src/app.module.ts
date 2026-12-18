@@ -5,6 +5,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { BillerIntegrationModule } from './modules/biller-integration/biller-integration.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { PaymentsModule } from './modules/payments/payments.module';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { PrismaModule } from './prisma/prisma.module';
     AccountsWalletModule,
     BillerIntegrationModule,
     NotificationsModule,
+    PaymentsModule,
   ],
   controllers: [HealthController],
 })

@@ -1,12 +1,16 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { EventBusModule } from '../../shared/event-bus.module';
-import { CLOCK_PORT, EVENT_BUS_PORT } from '../../shared/ports';
+import { CLOCK_PORT } from '../../shared/ports';
 import { SystemClock } from '../../shared/clock';
 import { AccountsWalletModule } from '../accounts-wallet/accounts-wallet.module';
+import { AuthGuard } from '../accounts-wallet/api/auth/auth.guard';
+import { RolesGuard } from '../accounts-wallet/api/auth/roles.guard';
 import { AuditModule } from '../audit/audit.module';
+import { BillerGatewayModule } from '../biller-integration/biller-gateway.module';
 import { BillerCatalogModule } from '../biller-catalog/biller-catalog.module';
 import { FeesModule } from '../fees/fees.module';
+import { FraudModule } from '../fraud/fraud.module';
 import { PaymentService } from './application/payment-service';
 import {
   PAYMENT_RESULT_PORT,
@@ -23,18 +27,22 @@ import { PaymentsController } from './api/payments.controller';
     PaymentQueryModule,
     AccountsWalletModule,
     AuditModule,
+    BillerGatewayModule,
     BillerCatalogModule,
     FeesModule,
+    FraudModule,
   ],
   controllers: [PaymentsController],
   providers: [
     PaymentService,
+    AuthGuard,
+    RolesGuard,
     { provide: CLOCK_PORT, useClass: SystemClock },
     { provide: PAYMENT_REPOSITORY, useClass: PrismaPaymentRepository },
     { provide: PAYMENT_RESULT_PORT, useExisting: PaymentService },
   ],
   exports: [
-    EVENT_BUS_PORT,
+    EventBusModule,
     PaymentService,
     PAYMENT_REPOSITORY,
     PAYMENT_RESULT_PORT,
