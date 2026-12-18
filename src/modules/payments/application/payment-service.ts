@@ -329,10 +329,10 @@ export class PaymentService implements PaymentResultPort {
       );
     }
 
-    const missingFields = service.requiredFields.filter((field) => {
-      const value = input.customerInputs[field];
-      return typeof value !== 'string' || value.trim().length === 0;
-    });
+    const missingFields = this.missingRequiredInputs(
+      service.requiredFields,
+      input.customerInputs,
+    );
     if (missingFields.length > 0) {
       throw new BusinessRuleError(
         'CUSTOMER_INPUT_REQUIRED',
@@ -431,11 +431,7 @@ export class PaymentService implements PaymentResultPort {
       if (payment.userId !== userId) {
         throw new ForbiddenError('Only the payment owner may request a refund');
       }
-      if (payment.status !== PaymentStatus.COMPLETED) {
-        throw new InvalidTransitionError(
-          `Refund requests require a COMPLETED payment, found ${payment.status}`,
-        );
-      }
+      this.requireCompletedPayment(payment, 'Refund requests');
 
       const requestedAtUtc = this.clock.now();
       const request = {
@@ -470,11 +466,7 @@ export class PaymentService implements PaymentResultPort {
   ): Promise<PaymentResult> {
     const approval = await this.transactions.run(async () => {
       const payment = await this.getPayment(reference);
-      if (payment.status !== PaymentStatus.COMPLETED) {
-        throw new InvalidTransitionError(
-          `Refund approval requires a COMPLETED payment, found ${payment.status}`,
-        );
-      }
+      this.requireCompletedPayment(payment, 'Refund approval');
       const request = await this.repository.findRefundRequest(payment.id);
       if (!request || request.status !== 'REQUESTED') {
         throw new RefundRequestConflictError(
@@ -546,10 +538,10 @@ export class PaymentService implements PaymentResultPort {
     service: CatalogService,
     command: PayCommand,
   ): string | null {
-    const missingFields = service.requiredFields.filter((field) => {
-      const value = command.customerInputs[field];
-      return typeof value !== 'string' || value.trim().length === 0;
-    });
+    const missingFields = this.missingRequiredInputs(
+      service.requiredFields,
+      command.customerInputs,
+    );
     if (missingFields.length > 0) {
       return `Missing required customer input: ${missingFields.join(', ')}`;
     }
@@ -560,6 +552,28 @@ export class PaymentService implements PaymentResultPort {
       return `Bill amount exceeds the maximum of ${service.maxAmount.toString()}`;
     }
     return null;
+  }
+
+  private missingRequiredInputs(
+    requiredFields: string[],
+    customerInputs: Record<string, string>,
+  ): string[] {
+    return requiredFields.filter((field) => {
+      const value = customerInputs[field];
+      return typeof value !== 'string' || value.trim().length === 0;
+    });
+  }
+
+  private requireCompletedPayment(
+    payment: Payment,
+    action: 'Refund requests' | 'Refund approval',
+  ): void {
+    if (payment.status !== PaymentStatus.COMPLETED) {
+      const verb = action === 'Refund requests' ? 'require' : 'requires';
+      throw new InvalidTransitionError(
+        `${action} ${verb} a COMPLETED payment, found ${payment.status}`,
+      );
+    }
   }
 
   private async generateReference(): Promise<string> {
