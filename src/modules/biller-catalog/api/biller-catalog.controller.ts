@@ -1,14 +1,14 @@
 import { Controller, Get, Param, UseFilters } from '@nestjs/common';
-import {
-  BillerCatalogService,
-  type BillerListItem,
-  type BillerServiceListItem,
-} from '../application/biller-catalog.service';
+import { BillerCatalogService } from '../application/biller-catalog.service';
 import { BillerCatalogExceptionFilter } from './biller-catalog-exception.filter';
 import type {
   BillerResponseDto,
   BillerServiceResponseDto,
 } from './biller-catalog.dto';
+import {
+  toBillerResponseDto,
+  toBillerServiceResponseDto,
+} from './biller-catalog.response';
 
 @Controller('billers')
 @UseFilters(BillerCatalogExceptionFilter)
@@ -31,26 +31,4 @@ export class BillerCatalogController {
       await this.billerCatalogService.listServicesByBiller(id);
     return services.map(toBillerServiceResponseDto);
   }
-}
-
-function toBillerResponseDto(biller: BillerListItem): BillerResponseDto {
-  return {
-    id: biller.id,
-    name: biller.name,
-    code: biller.code,
-    active: biller.active,
-  };
-}
-
-function toBillerServiceResponseDto(
-  service: BillerServiceListItem,
-): BillerServiceResponseDto {
-  return {
-    id: service.id,
-    name: service.name,
-    requiredFields: [...service.requiredFields],
-    minAmount: service.minAmount.toString(),
-    maxAmount: service.maxAmount.toString(),
-    active: service.active,
-  };
 }

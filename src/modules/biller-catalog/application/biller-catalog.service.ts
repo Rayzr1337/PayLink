@@ -6,6 +6,8 @@ import { billerCodeFromName } from './biller-code';
 import {
   BILLER_CATALOG_REPOSITORY,
   type BillerCatalogRepository,
+  type BillerEntity,
+  type BillerServiceEntity,
 } from './biller-catalog.repository';
 
 export type CatalogServiceView = Awaited<
@@ -47,7 +49,7 @@ export class BillerCatalogService implements CatalogPort {
       requiredFields: [...found.service.requiredFields],
       minAmount: found.service.minAmount,
       maxAmount: found.service.maxAmount,
-      active: found.biller.active && found.service.active,
+      active: isServiceActive(found.biller, found.service),
     };
   }
 
@@ -76,7 +78,14 @@ export class BillerCatalogService implements CatalogPort {
       requiredFields: [...service.requiredFields],
       minAmount: service.minAmount,
       maxAmount: service.maxAmount,
-      active: biller.active && service.active,
+      active: isServiceActive(biller, service),
     }));
   }
+}
+
+function isServiceActive(
+  biller: BillerEntity,
+  service: BillerServiceEntity,
+): boolean {
+  return biller.active && service.active;
 }
