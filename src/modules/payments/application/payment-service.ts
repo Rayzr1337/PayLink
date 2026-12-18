@@ -631,32 +631,26 @@ export class PaymentService implements PaymentResultPort {
     payment: Payment,
     expectedStatus: PaymentStatus,
   ): Promise<ServiceAction> {
-    const action = await this.transactions.run(async () => {
-      const race = await this.transitionAndSave(
-        payment,
-        PaymentStatus.COMPLETED,
-        'Biller confirmed payment',
-        expectedStatus,
-      );
-      if (race) {
-        return { applied: false, result: this.toResult(race) };
-      }
-
-      await this.wallet.charge(payment.id);
-      await this.wallet.creditFeeIncome(payment.id, payment.fee);
-      if (payment.channel === 'AGENT_TERMINAL' && payment.agentUserId) {
-        const amount = await this.fee.calculateCommission(payment.fee);
-        await this.commission.credit({
-          agentUserId: payment.agentUserId,
-          paymentId: payment.id,
-          amount,
-        });
-      }
-      return {
-        applied: true,
-        result: this.toResult(payment, 'Payment completed'),
-      };
-    });
+    const action = await this.withFinancialTransition(
+      payment,
+      PaymentStatus.COMPLETED,
+      'Biller confirmed payment',
+      expectedStatus,
+      async () => {
+        await this.wallet.charge(payment.id);
+        await this.wallet.creditFeeIncome(payment.id, payment.fee);
+        if (payment.channel === 'AGENT_TERMINAL' && payment.agentUserId) {
+          const amount = await this.fee.calculateCommission(payment.fee);
+          await this.commission.credit({
+            agentUserId: payment.agentUserId,
+            paymentId: payment.id,
+            amount,
+          });
+        }
+        return null;
+      },
+      () => this.toResult(payment, 'Payment completed'),
+    );
     if (action.applied) {
       await this.publishCompleted(payment);
     }
@@ -668,37 +662,53 @@ export class PaymentService implements PaymentResultPort {
     reason: string,
     expectedStatus: PaymentStatus,
   ): Promise<ServiceAction> {
-    const action = await this.transactions.run(async () => {
-      const failedRace = await this.transitionAndSave(
-        payment,
-        PaymentStatus.FAILED,
-        reason,
-        expectedStatus,
-      );
-      if (failedRace) {
-        return { applied: false, result: this.toResult(failedRace) };
-      }
-
-      await this.wallet.releaseHold(payment.id);
-
-      const refundedRace = await this.transitionAndSave(
-        payment,
-        PaymentStatus.REFUNDED,
-        'Hold released after biller refusal',
-        PaymentStatus.FAILED,
-      );
-      if (refundedRace) {
-        return { applied: false, result: this.toResult(refundedRace) };
-      }
-      return {
-        applied: true,
-        result: this.toResult(payment, reason),
-      };
-    });
+    const action = await this.withFinancialTransition(
+      payment,
+      PaymentStatus.FAILED,
+      reason,
+      expectedStatus,
+      async () => {
+        await this.wallet.releaseHold(payment.id);
+        return this.transitionAndSave(
+          payment,
+          PaymentStatus.REFUNDED,
+          'Hold released after biller refusal',
+          PaymentStatus.FAILED,
+        );
+      },
+      () => this.toResult(payment, reason),
+    );
     if (action.applied) {
       await this.publishFailed(payment, reason);
     }
     return action;
+  }
+
+  private async withFinancialTransition(
+    payment: Payment,
+    nextStatus: PaymentStatus,
+    transitionReason: string,
+    expectedStatus: PaymentStatus,
+    applyWalletEffects: () => Promise<Payment | null>,
+    result: () => PaymentResult,
+  ): Promise<ServiceAction> {
+    return this.transactions.run(async () => {
+      const race = await this.transitionAndSave(
+        payment,
+        nextStatus,
+        transitionReason,
+        expectedStatus,
+      );
+      if (race) {
+        return { applied: false, result: this.toResult(race) };
+      }
+
+      const effectRace = await applyWalletEffects();
+      if (effectRace) {
+        return { applied: false, result: this.toResult(effectRace) };
+      }
+      return { applied: true, result: result() };
+    });
   }
 
   private async transitionAndSave(
