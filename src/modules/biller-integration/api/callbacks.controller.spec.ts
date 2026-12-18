@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common';
+import { Global, Module, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types';
@@ -39,11 +39,16 @@ describe('TopUpNet CallbacksController (Hard case #6)', () => {
   beforeEach(async () => {
     paymentResult = new RecordingPaymentResult();
 
-    const moduleRef = await Test.createTestingModule({
-      imports: [BillerIntegrationModule],
+    @Global()
+    @Module({
+      providers: [{ provide: PAYMENT_RESULT_PORT, useValue: paymentResult }],
+      exports: [PAYMENT_RESULT_PORT],
     })
-      .overrideProvider(PAYMENT_RESULT_PORT)
-      .useValue(paymentResult)
+    class TestPaymentResultModule {}
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [TestPaymentResultModule, BillerIntegrationModule],
+    })
       .overrideProvider(BILLER_CONFIG)
       .useValue({
         baseUrl: 'http://localhost:4000',
