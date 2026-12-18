@@ -1,5 +1,6 @@
+import Decimal from 'decimal.js';
 import { DomainError } from '../../../shared/errors';
-import type { Money } from '../../../shared/money';
+import { Money } from '../../../shared/money';
 
 export interface FeeWindowConfig {
   readonly startAtUtc?: Date;
@@ -61,24 +62,82 @@ export class InvalidFeeWindowError extends DomainError {
   }
 }
 
+function toPercentageFactor(percentage: string | number): string {
+  return new Decimal(String(percentage)).div(100).toFixed();
+}
+
 export function isWithinWindow(
-  _at: Date,
-  _startAtUtc: Date,
-  _endAtUtc: Date | null,
+  at: Date,
+  startAtUtc: Date,
+  endAtUtc: Date | null,
 ): boolean {
-  throw new Error('not implemented');
+  const time = at.getTime();
+  if (time < startAtUtc.getTime()) {
+    return false;
+  }
+  if (endAtUtc !== null && time >= endAtUtc.getTime()) {
+    return false;
+  }
+  return true;
 }
 
 export function calculateFee(
-  _input: CalculateFeeInput,
-  _config: FeeCalculationConfig,
+  input: CalculateFeeInput,
+  config: FeeCalculationConfig,
 ): Money {
-  throw new Error('not implemented');
+  if (!Object.hasOwn(config.rulesByBiller, input.billerCode)) {
+    throw new UnknownBillerFeeRuleError(
+      `No fee rule configured for biller ${input.billerCode}`,
+    );
+  }
+
+  const rule = config.rulesByBiller[input.billerCode];
+  const promotion = config.promotion;
+
+  if (
+    promotion &&
+    promotion.endAtUtc !== null &&
+    promotion.startAtUtc.getTime() > promotion.endAtUtc.getTime()
+  ) {
+    throw new InvalidFeeWindowError(
+      'Promotion startAtUtc must not be after endAtUtc',
+    );
+  }
+
+  if (
+    promotion &&
+    promotion.billerCode === input.billerCode &&
+    isWithinWindow(input.at, promotion.startAtUtc, promotion.endAtUtc)
+  ) {
+    return Money.of('0.00');
+  }
+
+  if (rule.type === 'FIXED') {
+    return rule.amount;
+  }
+
+  if (rule.type === 'PERCENTAGE') {
+    const calculated = input.amount.multiply(
+      toPercentageFactor(rule.percentage),
+    );
+    return calculated.isLessThan(rule.minFee) ? rule.minFee : calculated;
+  }
+
+  for (const tier of rule.tiers) {
+    if (
+      tier.upToAmount === null ||
+      input.amount.isLessThanOrEqual(tier.upToAmount)
+    ) {
+      return tier.fee;
+    }
+  }
+
+  throw new Error(`No matching fee tier for biller ${input.billerCode}`);
 }
 
 export function calculateCommission(
-  _fee: Money,
-  _commissionPercentage: string | number,
+  fee: Money,
+  commissionPercentage: string | number,
 ): Money {
-  throw new Error('not implemented');
+  return fee.multiply(toPercentageFactor(commissionPercentage));
 }
