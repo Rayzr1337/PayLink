@@ -2,8 +2,10 @@ import { InvalidTransitionError } from '../../../shared/errors';
 import { PaymentStatus } from './payment-status';
 
 export abstract class PaymentState {
-  abstract readonly status: PaymentStatus;
-  abstract readonly allowedTransitions: readonly PaymentStatus[];
+  protected constructor(
+    readonly status: PaymentStatus,
+    readonly allowedTransitions: readonly PaymentStatus[],
+  ) {}
 
   get isFinal(): boolean {
     return this.allowedTransitions.length === 0;
@@ -40,57 +42,65 @@ export abstract class PaymentState {
       case PaymentStatus.REFUNDED:
         return new RefundedState();
       default:
-        throw new Error(`Unknown payment status: ${status}`);
+        throw new Error(`Unknown payment status: ${String(status)}`);
     }
   }
 }
 
 export class InitiatedState extends PaymentState {
-  readonly status = PaymentStatus.INITIATED;
-  readonly allowedTransitions = [
-    PaymentStatus.FUNDS_HELD,
-    PaymentStatus.REJECTED,
-  ] as const;
+  constructor() {
+    super(PaymentStatus.INITIATED, [
+      PaymentStatus.FUNDS_HELD,
+      PaymentStatus.REJECTED,
+    ]);
+  }
 }
 
 export class FundsHeldState extends PaymentState {
-  readonly status = PaymentStatus.FUNDS_HELD;
-  readonly allowedTransitions = [PaymentStatus.SENT_TO_BILLER] as const;
+  constructor() {
+    super(PaymentStatus.FUNDS_HELD, [PaymentStatus.SENT_TO_BILLER]);
+  }
 }
 
 export class SentToBillerState extends PaymentState {
-  readonly status = PaymentStatus.SENT_TO_BILLER;
-  readonly allowedTransitions = [
-    PaymentStatus.COMPLETED,
-    PaymentStatus.FAILED,
-    PaymentStatus.UNKNOWN,
-  ] as const;
+  constructor() {
+    super(PaymentStatus.SENT_TO_BILLER, [
+      PaymentStatus.COMPLETED,
+      PaymentStatus.FAILED,
+      PaymentStatus.UNKNOWN,
+    ]);
+  }
 }
 
 export class CompletedState extends PaymentState {
-  readonly status = PaymentStatus.COMPLETED;
-  readonly allowedTransitions = [PaymentStatus.REFUNDED] as const;
+  constructor() {
+    super(PaymentStatus.COMPLETED, [PaymentStatus.REFUNDED]);
+  }
 }
 
 export class FailedState extends PaymentState {
-  readonly status = PaymentStatus.FAILED;
-  readonly allowedTransitions = [PaymentStatus.REFUNDED] as const;
+  constructor() {
+    super(PaymentStatus.FAILED, [PaymentStatus.REFUNDED]);
+  }
 }
 
 export class UnknownState extends PaymentState {
-  readonly status = PaymentStatus.UNKNOWN;
-  readonly allowedTransitions = [
-    PaymentStatus.COMPLETED,
-    PaymentStatus.FAILED,
-  ] as const;
+  constructor() {
+    super(PaymentStatus.UNKNOWN, [
+      PaymentStatus.COMPLETED,
+      PaymentStatus.FAILED,
+    ]);
+  }
 }
 
 export class RejectedState extends PaymentState {
-  readonly status = PaymentStatus.REJECTED;
-  readonly allowedTransitions = [] as const;
+  constructor() {
+    super(PaymentStatus.REJECTED, []);
+  }
 }
 
 export class RefundedState extends PaymentState {
-  readonly status = PaymentStatus.REFUNDED;
-  readonly allowedTransitions = [] as const;
+  constructor() {
+    super(PaymentStatus.REFUNDED, []);
+  }
 }
