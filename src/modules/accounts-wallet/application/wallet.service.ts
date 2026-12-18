@@ -407,19 +407,23 @@ export class WalletService implements WalletPort {
       );
     }
     const idempotencyKey = assertValidIdempotencyKey(input.idempotencyKey);
+    await this.runTopUpWithRetry({ ...input, idempotencyKey });
+  }
 
-    let retried = false;
-    while (true) {
-      try {
-        await this.performTopUp({ ...input, idempotencyKey });
-        return;
-      } catch (error: unknown) {
-        if (error instanceof DuplicateTopUpKeyError && !retried) {
-          retried = true;
-          continue;
-        }
+  private async runTopUpWithRetry(input: {
+    userId: string;
+    amount: Money;
+    source: 'CARD' | 'AGENT_CASH';
+    actorId: string;
+    idempotencyKey: string;
+  }): Promise<void> {
+    try {
+      await this.performTopUp(input);
+    } catch (error: unknown) {
+      if (!(error instanceof DuplicateTopUpKeyError)) {
         throw error;
       }
+      await this.performTopUp(input);
     }
   }
 
