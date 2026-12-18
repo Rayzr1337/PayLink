@@ -16,6 +16,7 @@ services:
       retries: 10
 
   mock-billers:
+    image: paylink-mock-billers:latest
     build: ./mock-billers
     environment:
       PORT: 4000
@@ -29,7 +30,20 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    image: paylink-migrate:latest
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink}@db:5432/${POSTGRES_DB:-paylink}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   app:
+    image: paylink-app:latest
     build: .
     environment:
       PORT: 3000
@@ -43,6 +57,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       mock-billers:
         condition: service_healthy
 

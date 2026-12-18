@@ -61,7 +61,7 @@ jobs:
             const fs = require("node:fs");
             const summary = JSON.parse(fs.readFileSync("coverage/coverage-summary.json", "utf8"));
             const domainEntries = Object.entries(summary).filter(([file]) =>
-              file.replace(/\\\\/g, "/").includes("/src/modules/") && file.replace(/\\\\/g, "/").includes("/domain/")
+              file.replace(/\\/g, "/").includes("/src/modules/") && file.replace(/\\/g, "/").includes("/domain/")
             );
             if (domainEntries.length === 0) {
               console.log("No src/modules/*/domain/* files yet; skipping domain coverage gate.");
@@ -94,8 +94,36 @@ jobs:
       - name: Build mock-billers
         run: npm --prefix mock-billers run build
 
-      - name: Build Docker images (app, worker, mock-billers)
+      - name: Build Docker images (app, migrate, mock-billers)
         run: |
           docker build -t paylink-app:ci .
-          docker build -f Dockerfile.worker -t paylink-worker:ci .
+          docker build --target migrate -t paylink-migrate:ci .
           docker build -t paylink-mock-billers:ci ./mock-billers
+
+  deploy:
+    name: Deploy main on self-hosted runner
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-test
+    runs-on: [self-hosted, linux]
+    concurrency:
+      group: deploy-main
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tag currently deployed images as previous
+        id: tag
+        run: bash scripts/tag-previous-images.sh
+
+      - name: Build and deploy stack with Docker Compose
+        run: docker compose up -d --build
+
+      - name: Wait for /health
+        id: health
+        run: bash scripts/wait-for-health.sh
+
+      - name: Roll back to previous images if deploy or /health fails
+        if: failure() && steps.tag.outcome == 'success'
+        run: bash scripts/rollback.sh

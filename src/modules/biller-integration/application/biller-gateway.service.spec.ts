@@ -1,5 +1,7 @@
+import { createHmac } from 'node:crypto';
 import * as http from 'node:http';
 import { Money, NotFoundError } from '../../../shared';
+import type { BillerConfig } from '../../../shared/config/biller.config';
 import { BillerGatewayService } from './biller-gateway.service';
 
 describe('BillerGatewayService', () => {
@@ -19,6 +21,26 @@ describe('BillerGatewayService', () => {
       }
       const rawBody = Buffer.concat(chunks).toString('utf8');
       const url = req.url ?? '/';
+
+      if (url === '/electroco/v2/inquiry') {
+        const expected = createHmac('sha256', 'secret')
+          .update(rawBody)
+          .digest('hex');
+        if (req.headers['x-signature'] !== expected) {
+          res.writeHead(401).end('invalid signature');
+          return;
+        }
+        const body = JSON.parse(rawBody) as { meter_no: string };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            meter_no: body.meter_no,
+            amount_due_piasters: 9999,
+            customer_name: 'Test V2 Customer',
+          }),
+        );
+        return;
+      }
 
       if (url === '/electroco/v1/inquiry') {
         if (electroCoMode === 'down') {
@@ -58,6 +80,13 @@ describe('BillerGatewayService', () => {
       }
 
       if (url === '/electroco/v1/payments/PL-20261218-00000001') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'PAID' }));
+        return;
+      }
+
+      if (url === '/electroco/v1/payments/PL-SLOW-STATUS') {
+        await new Promise((r) => setTimeout(r, 250));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'PAID' }));
         return;
@@ -107,13 +136,17 @@ describe('BillerGatewayService', () => {
     lastTopUpNetBody = null;
   });
 
-  function createService(timeoutMs = 500): BillerGatewayService {
+  function createService(
+    timeoutMs = 500,
+    configOverrides: Partial<BillerConfig> = {},
+  ): BillerGatewayService {
     return BillerGatewayService.fromConfig({
       baseUrl,
       callbackBaseUrl: 'http://localhost:3000',
       timeoutMs,
       electroCoApiVersion: 'v1',
       electroCoV2Secret: 'secret',
+      ...configOverrides,
     });
   }
 
@@ -155,6 +188,25 @@ describe('BillerGatewayService', () => {
       reference: 'PL-20261218-00000001',
     });
     expect(status).toEqual({ outcome: 'CONFIRMED' });
+  });
+
+  it('honors the injected ElectroCo v2 config even when env defaults to v1', async () => {
+    const originalVersion = process.env.ELECTROCO_API_VERSION;
+    process.env.ELECTROCO_API_VERSION = 'v1';
+    try {
+      const service = createService(500, { electroCoApiVersion: 'v2' });
+      const inquiry = await service.inquiry({
+        billerCode: 'ELECTROCO',
+        fields: { meterNumber: 'M-202' },
+      });
+      expect(inquiry.amountDue.toString()).toBe('99.99');
+    } finally {
+      if (originalVersion === undefined) {
+        delete process.env.ELECTROCO_API_VERSION;
+      } else {
+        process.env.ELECTROCO_API_VERSION = originalVersion;
+      }
+    }
   });
 
   it('Hard case #3: builds AquaCo SOAP XML and maps E101 and E500 error codes to REFUSED with clear reasons', async () => {
@@ -230,6 +282,17 @@ describe('BillerGatewayService', () => {
 
     expect(electroOutcome.outcome).toBe('TIMEOUT');
     expect(aquaOutcome.outcome).toBe('CONFIRMED');
+  });
+
+  it('returns PENDING instead of throwing when a status query times out', async () => {
+    const service = createService(80);
+
+    await expect(
+      service.queryStatus({
+        billerCode: 'ELECTROCO',
+        reference: 'PL-SLOW-STATUS',
+      }),
+    ).resolves.toEqual({ outcome: 'PENDING' });
   });
 
   it('throws NotFoundError for an unknown biller code', async () => {

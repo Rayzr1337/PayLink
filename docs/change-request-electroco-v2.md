@@ -41,7 +41,7 @@ $ git diff --stat feat/biller-integration...feat/electroco-v2
  11 files changed, 585 insertions(+), 3 deletions(-)
 ```
 
-Requested command `git diff --stat main...feat/electroco-v2`: in this local clone `main` still points at `origin/main` (`b0b3839`) and does not yet contain the unmerged v1 branch (`feat/mock-billers`, `ci/pipeline`, `feat/biller-integration`). Once the v1 PR is merged, `main` is the same base as `feat/biller-integration` and the command above is the `main...feat/electroco-v2` result. The literal command run before that merge is shown below for completeness; every extra file in it comes from the v1 stack, not from this change request.
+Requested command `git diff --stat main...feat/electroco-v2`: local `main` now matches `origin/main` (`1fe08c2`, Payments core PR #11) but still does not contain the unmerged v1 branch (`feat/mock-billers`, `ci/pipeline`, `feat/biller-integration`), so the merge-base remains `b0b3839`. Once the v1 PR is merged, `main` is the same base as `feat/biller-integration` and the command above is the `main...feat/electroco-v2` result; the literal run before that merge is shown below for completeness, and every extra file in it comes from the v1 stack, not from this change request.
 
 ```
 $ git diff --stat main...feat/electroco-v2

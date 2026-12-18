@@ -28,9 +28,13 @@ export class ElectroCoAdapter implements BillerAdapter {
     private readonly baseUrl: string,
     options?: ElectroCoAdapterOptions,
   ) {
-    const config = loadBillerConfig();
-    const version = options?.version ?? config.electroCoApiVersion;
-    const secret = options?.secret ?? config.electroCoV2Secret;
+    const config =
+      options?.version === undefined || options?.secret === undefined
+        ? loadBillerConfig()
+        : null;
+    const version = options?.version ?? config?.electroCoApiVersion ?? 'v1';
+    const secret =
+      options?.secret ?? config?.electroCoV2Secret ?? 'dev-electroco-v2-secret';
     this.v2Adapter =
       version === 'v2' ? new ElectroCoV2Adapter(http, baseUrl, secret) : null;
   }
