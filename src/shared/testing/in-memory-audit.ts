@@ -58,7 +58,7 @@ export class InMemoryAudit implements AuditPort, AuditQueryPort {
       entityId: entry.entityId,
       reason: entry.reason,
       at: entry.at ? new Date(entry.at.getTime()) : new Date(),
-      ...(entry.details ? { details: { ...entry.details } } : {}),
+      ...this.copyDetails(entry.details),
     };
   }
 
@@ -70,7 +70,7 @@ export class InMemoryAudit implements AuditPort, AuditQueryPort {
       entityId: entry.entityId,
       reason: entry.reason,
       at: new Date(entry.at.getTime()),
-      ...(entry.details ? { details: { ...entry.details } } : {}),
+      ...this.copyDetails(entry.details),
     };
   }
 
@@ -82,8 +82,14 @@ export class InMemoryAudit implements AuditPort, AuditQueryPort {
       entityType: entry.entityType,
       entityId: entry.entityId,
       reason: entry.reason,
-      ...(entry.details ? { details: { ...entry.details } } : {}),
+      ...this.copyDetails(entry.details),
       at: entry.at.toISOString(),
     };
+  }
+
+  private copyDetails(details?: Record<string, unknown>): {
+    details?: Record<string, unknown>;
+  } {
+    return details ? { details: { ...details } } : {};
   }
 }

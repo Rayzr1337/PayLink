@@ -53,7 +53,7 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
   private entryCounter = 0;
 
   get entries(): WalletEntry[] {
-    return this.entryList.map((entry) => ({ ...entry }));
+    return this.entryList.map((entry) => this.toWalletEntry(entry));
   }
 
   async getBalances(
@@ -261,6 +261,23 @@ export class InMemoryWallet implements WalletPort, LedgerQueryPort {
     };
     this.entryList.push(stored);
     return stored;
+  }
+
+  private toWalletEntry(entry: StoredWalletEntry): WalletEntry {
+    return {
+      type: entry.type,
+      userId: entry.userId,
+      amount: entry.amount,
+      ...(entry.paymentId !== undefined
+        ? { paymentId: entry.paymentId }
+        : {}),
+      ...(entry.source !== undefined ? { source: entry.source } : {}),
+      ...(entry.actorId !== undefined ? { actorId: entry.actorId } : {}),
+      ...(entry.approvedBy !== undefined
+        ? { approvedBy: entry.approvedBy }
+        : {}),
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+    };
   }
 
   private topUpIdempotencyKey(
