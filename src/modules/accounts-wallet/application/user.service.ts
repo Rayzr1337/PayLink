@@ -4,7 +4,11 @@ import {
   NotFoundError,
 } from '../../../shared/errors';
 import { AUDIT_PORT, type AuditPort } from '../../../shared/ports';
-import { InvalidInputError } from '../domain/errors/invalid-input.error';
+import {
+  assertValidUserId,
+  normalizeCustomerRegistration,
+  normalizeVerificationReason,
+} from '../domain/user/user-validation';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -14,11 +18,6 @@ import {
   type UserRecord,
   type UserRepository,
 } from './ports/user-repository.port';
-
-const PHONE_PATTERN = /^\+?\d{7,15}$/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface RegisterCustomerInput {
   fullName?: unknown;
@@ -48,25 +47,10 @@ export class UserService {
   ) {}
 
   async register(input: RegisterCustomerInput): Promise<RegisteredCustomer> {
-    const fullName = this.requireString(input.fullName, 'fullName');
-    const phone = this.requireString(input.phone, 'phone');
-    if (!PHONE_PATTERN.test(phone)) {
-      throw new InvalidInputError('Phone number format is invalid');
-    }
-
-    let email: string | null = null;
-    if (input.email !== undefined && input.email !== null && input.email !== '') {
-      if (typeof input.email !== 'string') {
-        throw new InvalidInputError('Email must be a string');
-      }
-      email = input.email.trim();
-      if (!EMAIL_PATTERN.test(email)) {
-        throw new InvalidInputError('Email format is invalid');
-      }
-    }
+    const registration = normalizeCustomerRegistration(input);
 
     const created = await this.transactions.run(() =>
-      this.users.createCustomer({ fullName, phone, email }),
+      this.users.createCustomer(registration),
     );
 
     return {
@@ -85,19 +69,8 @@ export class UserService {
     targetUserId: string,
     reasonInput?: unknown,
   ): Promise<UserRecord> {
-    if (!UUID_PATTERN.test(targetUserId)) {
-      throw new InvalidInputError('User id must be a valid UUID');
-    }
-
-    let reason = 'Customer verified by admin';
-    if (reasonInput !== undefined && reasonInput !== null) {
-      if (typeof reasonInput !== 'string') {
-        throw new InvalidInputError('Reason must be a string');
-      }
-      if (reasonInput.trim().length > 0) {
-        reason = reasonInput.trim();
-      }
-    }
+    assertValidUserId(targetUserId);
+    const reason = normalizeVerificationReason(reasonInput);
 
     return this.transactions.run(async () => {
       const admin = await this.users.findById(adminId);
@@ -135,12 +108,5 @@ export class UserService {
 
       return updated;
     });
-  }
-
-  private requireString(value: unknown, field: string): string {
-    if (typeof value !== 'string' || value.trim().length === 0) {
-      throw new InvalidInputError(`${field} is required`);
-    }
-    return value.trim();
   }
 }
