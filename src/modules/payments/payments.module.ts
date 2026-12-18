@@ -9,11 +9,10 @@ import { BillerCatalogModule } from '../biller-catalog/biller-catalog.module';
 import { FeesModule } from '../fees/fees.module';
 import { PaymentService } from './application/payment-service';
 import {
-  PAYMENT_QUERY_PORT,
   PAYMENT_RESULT_PORT,
 } from '../../shared/ports';
 import { PAYMENT_REPOSITORY } from './application/payment-repository';
-import { PrismaPaymentQuery } from './infrastructure/prisma-payment-query';
+import { PaymentQueryModule } from './infrastructure/payment-query.module';
 import { PrismaPaymentRepository } from './infrastructure/prisma-payment.repository';
 import { PaymentsController } from './api/payments.controller';
 
@@ -21,6 +20,7 @@ import { PaymentsController } from './api/payments.controller';
   imports: [
     PrismaModule,
     EventBusModule,
+    PaymentQueryModule,
     AccountsWalletModule,
     AuditModule,
     BillerCatalogModule,
@@ -31,14 +31,12 @@ import { PaymentsController } from './api/payments.controller';
     PaymentService,
     { provide: CLOCK_PORT, useClass: SystemClock },
     { provide: PAYMENT_REPOSITORY, useClass: PrismaPaymentRepository },
-    { provide: PAYMENT_QUERY_PORT, useClass: PrismaPaymentQuery },
     { provide: PAYMENT_RESULT_PORT, useExisting: PaymentService },
   ],
   exports: [
     EVENT_BUS_PORT,
     PaymentService,
     PAYMENT_REPOSITORY,
-    PAYMENT_QUERY_PORT,
     PAYMENT_RESULT_PORT,
   ],
 })

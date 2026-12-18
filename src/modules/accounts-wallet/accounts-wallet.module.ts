@@ -8,6 +8,7 @@ import {
 import { PrismaModule } from '../../prisma/prisma.module';
 import { AuditModule } from '../audit/audit.module';
 import { TRANSACTION_RUNNER } from './application/ports/transaction-runner.port';
+import { ACCOUNT_STATUS_PORT } from './application/ports/account-status.port';
 import { USER_REPOSITORY } from './application/ports/user-repository.port';
 import { WALLET_REPOSITORY } from './application/ports/wallet-repository.port';
 import { UserService } from './application/user.service';
@@ -22,6 +23,7 @@ import { WalletController } from './api/wallet.controller';
 import { PrismaTransactionRunner } from './infrastructure/prisma-transaction.runner';
 import { PrismaUserRepository } from './infrastructure/prisma-user.repository';
 import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repository';
+import { PrismaAccountStatusPort } from './infrastructure/prisma-account-status.port';
 
 @Module({
   imports: [PrismaModule, AuditModule],
@@ -34,6 +36,10 @@ import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repositor
   providers: [
     { provide: USER_REPOSITORY, useClass: PrismaUserRepository },
     { provide: WALLET_REPOSITORY, useClass: PrismaWalletRepository },
+    {
+      provide: ACCOUNT_STATUS_PORT,
+      useClass: PrismaAccountStatusPort,
+    },
     { provide: TRANSACTION_RUNNER, useClass: PrismaTransactionRunner },
     UserService,
     WalletService,
@@ -49,6 +55,7 @@ import { PrismaWalletRepository } from './infrastructure/prisma-wallet.repositor
     COMMISSION_PORT,
     LEDGER_QUERY_PORT,
     TRANSACTION_RUNNER,
+    ACCOUNT_STATUS_PORT,
     AuthGuard,
     RolesGuard,
     WalletService,
