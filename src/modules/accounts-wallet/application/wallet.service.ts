@@ -467,6 +467,25 @@ export class WalletService implements WalletPort {
     });
   }
 
+  async getTransactionHistory(
+    userId: string,
+    options: { page: number; pageSize: number },
+  ): Promise<{
+    items: Awaited<ReturnType<WalletRepository['listLedgerEntriesPage']>>['items'];
+    total: number;
+  }> {
+    const wallet = await this.wallets.findWalletByUserId(userId);
+    if (!wallet) {
+      throw new NotFoundError(`Wallet not found for user ${userId}`);
+    }
+    const skip = (options.page - 1) * options.pageSize;
+    return this.wallets.listLedgerEntriesPage(
+      wallet.walletId,
+      skip,
+      options.pageSize,
+    );
+  }
+
   private async balancesForWallet(
     walletId: string,
   ): Promise<{ available: Money; held: Money }> {

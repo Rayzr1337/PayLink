@@ -52,7 +52,7 @@ describeDb('Wallet API — PostgreSQL integration', () => {
     return { 'x-user-id': user.userId };
   }
 
-  async function cardTopUp(amount: string, user = customer) {
+  function cardTopUp(amount: string, user = customer) {
     return request(app.getHttpServer())
       .post('/wallet/top-up')
       .set(as(user))

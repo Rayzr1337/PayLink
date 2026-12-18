@@ -1,8 +1,22 @@
-import type { Money } from '../../../../shared/money';
+import { Money } from '../../../../shared/money';
 import { InsufficientFundsError } from '../errors/insufficient-funds.error';
 import { InvalidAmountError } from '../errors/invalid-amount.error';
 
 const ZERO = '0.00';
+const AMOUNT_INPUT_PATTERN = /^\d+(\.\d{1,2})?$/;
+
+export function parseAmountInput(value: unknown): Money {
+  if (typeof value !== 'string') {
+    throw new InvalidAmountError('Amount must be a decimal string');
+  }
+  const trimmed = value.trim();
+  if (!AMOUNT_INPUT_PATTERN.test(trimmed)) {
+    throw new InvalidAmountError('Amount must be a positive decimal with up to 2 decimal places');
+  }
+  const amount = Money.of(trimmed);
+  assertPositiveAmount(amount);
+  return amount;
+}
 
 export function assertPositiveAmount(amount: Money, label = 'amount'): void {
   if (amount.isNegative() || amount.toString() === ZERO) {

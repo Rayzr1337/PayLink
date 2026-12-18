@@ -19,6 +19,11 @@ export interface WalletRepository {
   lockWalletByUserId(userId: string): Promise<WalletRecord | null>;
   lockWalletByWalletId(walletId: string): Promise<WalletRecord | null>;
   findLedgerEntriesByWallet(walletId: string): Promise<LedgerEntryRecord[]>;
+  listLedgerEntriesPage(
+    walletId: string,
+    skip: number,
+    take: number,
+  ): Promise<{ items: LedgerEntryRecord[]; total: number }>;
   findLedgerEntryByPayment(
     paymentId: string,
     type: LedgerEntryType,

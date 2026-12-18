@@ -28,8 +28,12 @@ describe('parsePagination', () => {
     [{ limit: 'x' }],
     [{ page: '1.5' }],
   ])('rejects invalid pagination %#', (query) => {
-    expect(() => parsePagination(query)).toThrowError(
-      expect.objectContaining({ code: 'INVALID_INPUT' }),
-    );
+    let error: unknown;
+    try {
+      parsePagination(query);
+    } catch (caught: unknown) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: 'INVALID_INPUT' });
   });
 });

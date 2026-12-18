@@ -58,6 +58,24 @@ export class PrismaWalletRepository implements WalletRepository {
     return rows.map((row) => this.toRecord(row));
   }
 
+  async listLedgerEntriesPage(
+    walletId: string,
+    skip: number,
+    take: number,
+  ): Promise<{ items: LedgerEntryRecord[]; total: number }> {
+    const client = this.client();
+    const [rows, total] = await Promise.all([
+      client.ledgerEntry.findMany({
+        where: { walletId },
+        orderBy: [{ createdAtUtc: 'desc' }, { ledgerEntryId: 'desc' }],
+        skip,
+        take,
+      }),
+      client.ledgerEntry.count({ where: { walletId } }),
+    ]);
+    return { items: rows.map((row) => this.toRecord(row)), total };
+  }
+
   async findLedgerEntryByPayment(
     paymentId: string,
     type: LedgerEntryType,
