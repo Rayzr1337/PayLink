@@ -199,21 +199,10 @@ export class PaymentService implements PaymentResultPort {
       return this.toResult(sentRace);
     }
 
-    let outcome: BillerOutcome;
-    let reason: string | undefined;
-    try {
-      const response = await this.biller.pay({
-        billerCode: service.billerCode,
-        reference: payment.reference,
-        fields: payment.customerInputs,
-        amount: payment.billAmount,
-      });
-      payment.setBillerReference(response.billerReference);
-      outcome = response.outcome;
-      reason = response.reason;
-    } catch (error: unknown) {
-      outcome = 'TIMEOUT';
-    }
+    const { outcome, reason } = await this.submitToBiller(
+      payment,
+      service.billerCode,
+    );
 
     switch (outcome) {
       case 'CONFIRMED': {
@@ -354,6 +343,24 @@ export class PaymentService implements PaymentResultPort {
     throw new Error('Unable to generate a unique payment reference');
   }
 
+  private async submitToBiller(
+    payment: Payment,
+    billerCode: string,
+  ): Promise<{ outcome: BillerOutcome; reason?: string }> {
+    try {
+      const response = await this.biller.pay({
+        billerCode,
+        reference: payment.reference,
+        fields: payment.customerInputs,
+        amount: payment.billAmount,
+      });
+      payment.setBillerReference(response.billerReference);
+      return { outcome: response.outcome, reason: response.reason };
+    } catch {
+      return { outcome: 'TIMEOUT' };
+    }
+  }
+
   private async reject(
     payment: Payment,
     reason: string,
@@ -465,13 +472,7 @@ export class PaymentService implements PaymentResultPort {
   private async publishCompleted(payment: Payment): Promise<void> {
     const event: PaymentCompleted = {
       type: 'PaymentCompleted',
-      paymentId: payment.id,
-      reference: payment.reference,
-      userId: payment.userId,
-      billAmount: payment.billAmount.toString(),
-      fee: payment.fee.toString(),
-      channel: payment.channel,
-      occurredAt: this.clock.now().toISOString(),
+      ...this.eventFields(payment),
     };
     await this.events.publish(event);
   }
@@ -482,16 +483,22 @@ export class PaymentService implements PaymentResultPort {
   ): Promise<void> {
     const event: PaymentFailed = {
       type: 'PaymentFailed',
+      ...this.eventFields(payment),
+      reason,
+    };
+    await this.events.publish(event);
+  }
+
+  private eventFields(payment: Payment) {
+    return {
       paymentId: payment.id,
       reference: payment.reference,
       userId: payment.userId,
       billAmount: payment.billAmount.toString(),
       fee: payment.fee.toString(),
       channel: payment.channel,
-      reason,
       occurredAt: this.clock.now().toISOString(),
     };
-    await this.events.publish(event);
   }
 
   private async auditDuplicate(
