@@ -12,6 +12,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser } from './auth/current-user.decorator';
 import { RolesGuard } from './auth/roles.guard';
 import { Roles } from './auth/roles.decorator';
+import { asRecord } from './request-body';
 
 @Controller('admin/users')
 @UseGuards(AuthGuard, RolesGuard)
@@ -26,11 +27,11 @@ export class AdminUsersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    const reason =
-      body !== null && typeof body === 'object' && !Array.isArray(body)
-        ? (body as Record<string, unknown>).reason
-        : undefined;
-    const updated = await this.users.verifyCustomer(admin.userId, id, reason);
+    const updated = await this.users.verifyCustomer(
+      admin.userId,
+      id,
+      asRecord(body).reason,
+    );
     return {
       userId: updated.userId,
       fullName: updated.name,

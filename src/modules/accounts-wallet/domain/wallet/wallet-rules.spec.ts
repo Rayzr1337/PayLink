@@ -4,6 +4,7 @@ import {
   assertNonNegativeAmount,
   assertPositiveAmount,
   assertSufficientAvailable,
+  parseAmountInput,
 } from './wallet-rules';
 
 function captureError(fn: () => void): unknown {
@@ -52,4 +53,16 @@ describe('wallet rules', () => {
       assertSufficientAvailable(Money.of('20.00'), Money.of('20.00')),
     ).not.toThrow();
   });
+
+  it('parses a trimmed positive amount with up to two decimals', () => {
+    expect(parseAmountInput(' 10.50 ').toString()).toBe('10.50');
+  });
+
+  it.each([10.5, null, undefined, '', '-1.00', '0', '0.00', '1.234', 'abc'])(
+    'rejects invalid amount input %s',
+    (value) => {
+      const error = captureError(() => parseAmountInput(value));
+      expect(error).toMatchObject({ code: 'INVALID_AMOUNT' });
+    },
+  );
 });

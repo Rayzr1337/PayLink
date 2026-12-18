@@ -14,6 +14,7 @@ import { parseAmountInput } from '../domain/wallet/wallet-rules';
 import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser } from './auth/current-user.decorator';
 import { parsePagination } from './pagination';
+import { asRecord } from './request-body';
 
 @Controller('wallet')
 @UseGuards(AuthGuard)
@@ -57,7 +58,7 @@ export class WalletController {
     @CurrentUser() user: UserRecord,
     @Body() body: unknown,
   ) {
-    const data = this.asObject(body);
+    const data = asRecord(body);
     const amount = parseAmountInput(data.amount);
     if (data.simulateDecline === true) {
       throw new PaymentDeclinedError();
@@ -80,9 +81,4 @@ export class WalletController {
     };
   }
 
-  private asObject(body: unknown): Record<string, unknown> {
-    return body !== null && typeof body === 'object' && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : {};
-  }
 }

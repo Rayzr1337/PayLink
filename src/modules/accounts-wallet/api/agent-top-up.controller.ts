@@ -14,6 +14,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser } from './auth/current-user.decorator';
 import { RolesGuard } from './auth/roles.guard';
 import { Roles } from './auth/roles.decorator';
+import { asRecord } from './request-body';
 
 @Controller('agents')
 @UseGuards(AuthGuard, RolesGuard)
@@ -27,10 +28,7 @@ export class AgentTopUpController {
     @CurrentUser() agent: UserRecord,
     @Body() body: unknown,
   ) {
-    const data =
-      body !== null && typeof body === 'object' && !Array.isArray(body)
-        ? (body as Record<string, unknown>)
-        : {};
+    const data = asRecord(body);
     const targetValue = data.customerId ?? data.userId;
     if (typeof targetValue !== 'string') {
       throw new InvalidInputError('customerId is required');
